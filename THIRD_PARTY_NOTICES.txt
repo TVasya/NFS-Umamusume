@@ -1,0 +1,88 @@
+(NFS Umamusume - third-party notices)
+
+NFS Umamusume (NFSUma.asi, UmaExtractor.exe and the extractor scripts) is MIT licensed, see the end of this file.
+It is built with and ships the pieces below. Their full licence texts are in this Extractor folder where noted.
+
+Compiled into NFSUma.asi and UmaExtractor.exe:
+Dear ImGui 1.92.9 (Omar Cornut)                 - MIT, full text below (includes stb by Sean Barrett, MIT / public domain)
+
+Shipped in Extractor\python:
+Python 3.11.9 (embedded)                        - PSF License, python\LICENSE.txt
+UnityPy 1.25.4                                  - MIT
+numpy 2.4.6                                     - BSD-3-Clause and others (listed in its dist-info)
+Pillow 12.1.0                                   - MIT-CMU
+apsw-sqlite3mc 3.54.0.0                         - OSI approved (zlib-style), SQLite itself is public domain
+lz4 4.4.5                                       - BSD
+brotli 1.2.1                                    - MIT
+etcpak 0.9.15, astc-encoder-py 0.1.12,
+texture2ddecoder 1.0.6, tpk_ar 0.2.4            - MIT
+fmod_toolkit                                    - replaced by a small stand-in (FMOD is NOT included; the extractor
+                                                  never exports audio through UnityPy)
+attrs 26.1.0                                    - MIT
+fsspec 2026.9.0                                 - BSD-3-Clause
+archspec 0.2.9                                  - Apache-2.0 or MIT
+Each package's licence file is in python\Lib\site-packages\<package>.dist-info.
+
+Shipped in Extractor\extractor:
+vgmstream (vgmstream-cli and its DLLs)          - ISC-style, extractor\vgmstream\COPYING
+  Its DLLs include FFmpeg (avcodec, avformat, avutil, swresample) and mpg123, both LGPL-2.1, used unchanged as
+  separate DLLs; their source code is available at https://ffmpeg.org and https://mpg123.org, vgmstream's at
+  https://github.com/vgmstream/vgmstream. Also libvorbis (BSD), Speex (BSD), CELT (BSD).
+Russo One font (Jovanny Lemonad)                - SIL Open Font License 1.1, extractor\data\fonts\RussoOne-OFL.txt
+SSTK codecs (TerminatorVasya)                   - MIT, as NFS Umamusume
+
+Not shipped, needed separately: NFSU2 Unlimiter (nlgxzef), an ASI loader (e.g. Ultimate ASI Loader by ThirteenAG),
+DirectX End-User Runtime (Microsoft). The Uma file keys are downloaded at run time from UmaViewer (katboi01).
+
+Game content: Umamusume Pretty Derby belongs to Cygames, Need for Speed Underground 2 to Electronic Arts. NFS Umamusume
+ships none of the Uma game's files; the extractor makes them on your PC from your own copy.
+
+------------------------------------------------------------------------------------------------------------------
+Dear ImGui
+
+The MIT License (MIT)
+
+Copyright (c) 2014-2026 Omar Cornut
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------------------------------------------
+NFS Umamusume
+
+The MIT License (MIT)
+
+Copyright (c) 2026 TerminatorVasya
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

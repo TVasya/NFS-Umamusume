@@ -1,0 +1,14 @@
+# build output
+_build/
+dist/
+__pycache__/
+*.user
+
+# made on your PC from your own copy of the Uma game: never committed
+assets/
+tools/extractor/keys/
+tools/extractor/work/
+tools/extractor/Extracted Umas/
+
+# fetched separately (see README.md, Building)
+tools/vgmstream/

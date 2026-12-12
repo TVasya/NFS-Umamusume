@@ -1,0 +1,149 @@
+(NFS Umamusume - Uma Studio guide)
+
+Uma Studio is the mod's photo and animation mode. It freezes the game and lets you pose Umas, place them and cars
+anywhere, set up cameras and lights, take pictures, animate on a timeline and render videos.
+The panels follow Koikatsu's CharaStudio. The keys, gizmo, camera and timeline follow Blender, so if you know
+Blender most of it will feel familiar.
+
+Open / close:
+F3 - studio on / off, in free roam and in the menus (garage, car select)
+H  - hide / show the panels
+P  - screenshot (saved to <game folder>\Screenshots)
+C  - studio camera on / off
+The game gets no input while the studio is open. System > Pause world (on by default) also stops the world and the
+menus. Closing with unsaved changes asks Save / Discard / Cancel. Going between the menus and free roam starts a new
+scene.
+
+Screen layout:
+Left column       - Image / Video mode, Add (Uma, car, camera, key / rim light), Scene (save / load), System
+                    (camera mode and speed, render mode, undo / redo, reset panel places), Screenshot, Close
+Left edge         - toolbar: Move / Rotate / Scale and the pivot point
+Top right         - Global / Local gizmo axes, then the scene tree (every Uma with her bones and targets, cars,
+                    cameras, lights; each Uma folds)
+Right, under tree - the selected Uma's panels (Outfit, Motion clips, Face, FK, IK, Hands, Pose), or the selected
+                    car, camera or light
+Bottom left       - Place (position, turn, size)
+Bottom            - camera bookmarks (Save, then a number to store the view; the number brings it back),
+                    or the timeline in Video mode
+Every panel can be dragged and remembers its place (System > Reset panel places).
+
+Camera:
+Fly (default):
+Right mouse held           - look around
+Right mouse + W A S D      - move (Q / E down / up, Shift fast, Ctrl slow)
+Wheel                      - fly speed
+Orbit (handy for posing):
+Middle mouse drag          - orbit round the selection
+Shift + middle mouse drag  - pan
+Wheel                      - zoom
+F                          - focus on the selection
+` (the key left of 1) switches Fly / Orbit.
+
+Selecting:
+1. Click her body, a row in the scene tree, a bone circle (FK) or a target (IK) to select it. Click empty space to
+   deselect.
+2. Shift + click adds to the selection (Ctrl + click in the tree too). The last one picked is the active one
+   (bright green), the others darker green. Shift + click the active one to drop it.
+3. Drag on empty space to box select.
+4. A selects all, Alt + A none. Bones go with bones; Umas, targets, cars, cameras and lights go with each other.
+5. A plain click on another Uma makes her the one the panels edit.
+6. Delete removes everything selected that can go: added Umas, cars, cameras, lights (your own Uma stays).
+
+Moving, turning, sizing:
+G - move (in the view's plane); G again - slide along the ground (Umas follow the road and pass through walls)
+R - rotate; R again - free trackball
+S - scale
+During G / R / S:
+X / Y / Z            - lock to an axis
+Ctrl                 - snap
+Shift                - fine moves (the mouse counts a tenth)
+Left click / Enter   - apply
+Esc / right click    - cancel
+You can also drag the gizmo handles.
+Snap to ground (Place) drops her onto the road (in the menus onto the floor or the turntable).
+Reset place (Place) puts her back where she started.
+Ctrl + Z undo, Ctrl + Shift + Z or Ctrl + Y redo: poses, adding / deleting things, moves, outfits, keys and markers.
+
+Several at once:
+Move moves everything selected by the same amount. Rotate and Scale work round the pivot point (the toolbar button
+under Move / Rotate / Scale, or the . key):
+Median Point          - the middle of the selection (default)
+Bounding Box Center   - the middle of the box round it
+Active Element        - the active one
+Individual Origins    - each one turns / sizes in place
+3D Cursor             - Shift + right click puts the cursor on a joint, a target, an Uma or the ground
+Only Locations        - things move round the pivot but keep their own turn and size
+FK bones only turn, each about its own joint: select a chain (a finger, the spine, the tail) and rotate to curl it.
+
+Posing:
+Motion clips  - T-pose, any of the Uma game's clips (filter by name, play / pause, frame, speed) or your own
+                exported clips ("[mine]")
+Face          - expressions by part, single shape keys, eyes, blink, comic eyes, where she looks
+FK            - turn single bones (green circles on her)
+IK            - hand / foot / hips targets, elbows / knees, foot roll (the yellow arc behind the heel).
+                "Bake to FK" turns the IK pose into FK.
+Hands         - finger poses; finger masters (stick with a square) curl a finger with S, turn it with R
+Pose          - save / load a pose and use it on any Uma
+Outfit        - change her outfit
+
+Cars:
+Add > Car places a car: by model, or one of your customized, career or preset cars, each with its own paint.
+Up to 11 cars (the counter shows how many are free). In the world the studio borrows traffic cars for them, so keep
+some traffic around: [Studio] SpareCars in NFSUma.ini keeps that many even with traffic off.
+Your own stock car is in the scene tree too.
+G / R on the car        - move / turn it
+A wheel's ring, G / R   - wheel height / roll
+Orange diamond, G       - steer
+Pink circle, G          - body pitch / roll / lift (the wheels stay down)
+The Car panel has the same as numbers, plus Wheels roll as it moves and Back to the game's place.
+Closing the studio gives your car back to the game where it was.
+
+Cameras and lights:
+1. Add > Camera puts a render camera where you are looking. Its panel has FOV, roll, Look through (Numpad 0),
+   Pin preview (its picture in a small movable panel) and Take picture (a PNG of exactly what it sees, into
+   <game folder>\Screenshots).
+2. While looking through, the shot is a frame in the middle of the screen and the rest is darkened
+   (Frame size, Passepartout). Pictures and renders never show the frame.
+3. Video overlay per camera: a video file (Add new video... copies one into UmaStudio\video) laid over the shot,
+   with opacity, Stretch / Fit / Crop, start frame, By time / By frame and optional sound. Use it to match the shots
+   of an existing video. Copy / paste it between cameras.
+4. Add > Key light / Rim light: a sun with an arrow. Colour, strength and how much of the game's light stays.
+
+Scenes:
+Scene > type a name > Save. It saves every Uma and her pose, cars, cameras, lights, the timeline and the audio to
+<game folder>\UmaStudio\scenes (with a picture). Load / Delete from the same list; New scene starts empty.
+The scene is also autosaved as "Autosave" a couple of minutes after a change ([Studio] AutosaveMinutes), so a game
+crash does not lose your work.
+
+Animating (Video mode):
+Switch with Image / Video at the top left (or Ctrl + Tab). The timeline is at the bottom.
+1. Keys are per channel, as in Blender: a key on the face does not freeze the body.
+2. I keys what the mouse is over (a field), else the selection, else (only her selected) everything.
+   Auto-key keys what each edit changed.
+3. Field colours: yellow - keyed on this frame, green - animated, orange - changed since the key.
+4. Each Uma's row opens into Place / Body / IK / Face / Look / Tail / Motion rows. Cars, cameras and lights have
+   their own rows.
+Space               - play / stop
+Left / Right        - a frame back / on
+Shift + Left        - to the start
+Ruler click / drag  - scrub
+Wheel               - zoom the timeline (Ctrl + wheel or middle drag pans, Home shows it all)
+Click a key         - pick it (Shift adds, Ctrl picks a range), drag to move
+Right click a key   - Smooth / Linear / Constant, Delete
+Delete / X          - delete the picked keys
+Ctrl + C / Ctrl + V - copy / paste keys at the playhead
+M                   - add a marker; right click it to rename it or make it a camera switch
+Export clip  - saves the selected Uma's animation to <game folder>\UmaStudio\clips; it shows up in every Uma's
+               Motion clips as "[mine] name"
+Audio        - pick a file (wav, mp3, ogg, flac, m4a, wma; Add new audio... copies one into UmaStudio\audio). It plays
+               with the timeline; drag its waveform to line it up.
+Render       - saves frame 0 to the end as the view shows it (look through a camera, or use camera markers),
+               without the panels, to <game folder>\UmaStudio\renders\<name>: MP4 (with the audio) and / or PNG
+               frames. "Run the world" lets traffic and the environment move. Click again to stop.
+Frame, end and fps take effect on Enter. Changing fps keeps keys at the same time.
+
+Notes and info:
+1. Lights only work in the toon lighting mode (F4 / [Render] Mode = 4); only the first key and first rim light count.
+2. Studio files live in <game folder>\UmaStudio (scenes, poses, clips, audio, video, renders). Back that folder up
+   to keep your work between installs.
+3. With Ug2Online, added cars keep their own paint slot off (Ug2Online manages car paint itself).
