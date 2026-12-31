@@ -92,6 +92,27 @@ const char* IkPoleName(int limb) {
     static const char* const n[IkLimbCount] = {"Elbow L", "Elbow R", "Knee L", "Knee R"};
     return limb >= 0 && limb < IkLimbCount ? n[limb] : "";
 }
+void PlacePole(int limb, const float a[3], const float b[3], const float c[3], float dist, float out[3]) {
+    // the bend = b's offset from the line a -> c, square to it. It was b minus the middle of a and c: elbows and knees
+    // are not halfway, so on a straight limb that ran along it (elbow targets on her other side, knee targets up the
+    // thigh; Vasya session 41)
+    float ax[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]}, v[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const float reach = Len(ax);
+    Norm(ax);
+    auto square = [&](float* x) { const float d = Dot(x, ax); for (int i = 0; i < 3; ++i) x[i] -= ax[i] * d; };
+    square(v);
+    if (Len(v) < 0.02f * reach) {  // straight, or a rest pose's millimetres: no bend to follow
+        const bool leg = limb >= FootL;
+        v[0] = 0; v[1] = 0; v[2] = leg ? 1.0f : -1.0f;
+        square(v);
+        if (Len(v) < 0.3f) {  // the limb points that way itself (an arm held out in front): knee up, elbow down
+            v[0] = 0; v[1] = leg ? 1.0f : -1.0f; v[2] = 0;
+            square(v);
+        }
+    }
+    Norm(v);
+    for (int i = 0; i < 3; ++i) out[i] = b[i] + v[i] * dist;
+}
 
 // Analytic two-bone IK (law of cosines; the method in Ryan Juckett's / Daniel Holden's write-ups): bend the middle
 // joint so the chain's reach equals the target distance, then swing the root so the end lands on the target.

@@ -126,6 +126,11 @@ struct RenderCam {
     float eye[3] = {};
     float rot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     float fov = 55;
+    // Orbit (session 41, the beat-swap shot): on the timeline the camera circles orbitPivot (world, Z up) at orbitSpeed
+    // deg / s (+ = counter-clockwise from above), from orbitEye / orbitRot at time 0; its keys still give the FOV
+    bool orbit = false;
+    float orbitSpeed = 20;
+    float orbitPivot[3] = {}, orbitEye[3] = {}, orbitRot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 };
 // Phase 5 M5: a studio light (Key / Rim): place (where its icon is), turn (rows as a camera: row 0 = the way it
 // shines), colour, strength. The first Key and the first Rim light the toon shader.
@@ -218,19 +223,22 @@ inline void CamSet(RenderCam& c, float yaw, float pitch, float rollDeg) {
 // What the panel shows this frame.
 struct PanelData {
     // phase 5: every Uma in the scene (tree rows, viewport pick); the panels edit the active one
-    struct SceneUma { std::string name; bool loading = false, haveRoot = false, absent = false;  // absent: Uma 0 not drawn (a stock car)
+    struct SceneUma { std::string name; int id = -1; bool loading = false, haveRoot = false, absent = false;  // absent: Uma 0 not drawn (a stock car)
                        float root[3] = {}, head[3] = {};
                        std::vector<float> limbs;  // her limb segments in the world (6 floats each): picking
                       PoseSettings* pose = nullptr; };  // pose: hers (several Umas selected move together)
     std::vector<SceneUma> sceneUmas;
     int activeUma = 0;
     std::vector<std::pair<std::string, int>> addList;  // Add Uma: the Uma's name and her slot
+    // Uma switch markers (session 41): every Uma's name and her first outfit's folder (game order)
+    std::vector<std::pair<std::string, std::string>> switchList;
     std::vector<std::pair<std::string, int>> outfits;  // the active Uma's outfits (menu name, outfit index)
     int outfit = -1;                                   // the active Uma's outfit index
     float memMB = 0;                                   // the game's private memory (watching many Umas)
     struct SceneEntry { std::string name; void* thumb = nullptr; };  // a saved scene (thumb: IDirect3DTexture9*)
     std::vector<SceneEntry> scenes;
     std::string sceneStatus;                           // the last save / load result
+    std::string sceneName; int sceneNameSerial = 0;    // the scene worked on (an Autosave's origin); serial: changed by a load / new
     std::vector<RenderCam>* cams = nullptr;            // render cameras (M4): edited in place by the gizmo / panel
     int lookCam = -1;                                  // the camera looked through (-1: the viewport camera)
     struct CamVideoInfo { void* tex = nullptr; float length = 0, fps = 0, shown = -1; int w = 0, h = 0; std::string status; };
@@ -387,6 +395,10 @@ private:
     int selMarker_ = -1;      // timeline: the picked marker
     int keyDrag_ = 0;         // dope sheet: 0 none, 1 pending (pressed on a key), 2 moving keys, 3 scrubbing
     float dragT0_ = 0, dragLast_ = 0;
+    float barGrab_ = 0;       // the rows' scrollbar: where its knob was taken
+    // ripple (session 41, showcase build): dragging a marker carries every later marker along (index, its time at the press)
+    bool ripple_ = false;
+    std::vector<std::pair<int, float>> rippleFrom_;
     int videoDragCam_ = -1;  // timeline: the camera whose video strip is dragged
     int popKeyUma_ = -1, popKey_ = -1;  // the key whose right-click menu is open
     int anchorRow_ = -1; float anchorT_ = 0;
@@ -403,6 +415,12 @@ private:
     std::map<unsigned, int> intEdit_;  // single-click number fields: the typed value until Enter / leaving
     void TimelinePanel(const PanelData& data, PanelActions& act, const PoseSettings& live);
     std::set<std::string> movedPanels_;  // windows the user dragged: no longer placed by the layout
+    std::map<std::string, std::pair<float, float>> panelSize_;  // panels sized by their edges: width, height (0 = the layout's)
+    struct PanelEdge { std::string win; bool l = false, r = false, d = false; float x = 0, y = 0, w = 0, h = 0, px = 0; } edge_;  // the edge held
+    float listExtra_ = 0, timelineMinW_ = 0;
+    void PanelLimits(const char* win, float w0, float h0, float w1, float h1);
+    void PanelEdges(const char* win, bool tall);
+    float ListHeight(int n);
     std::map<std::string, std::pair<float, float>> savedPanels_;  // read from panelFile, applied once per window
     bool panelsRead_ = false, wasMoving_ = false;
     void SavePanels();
@@ -571,6 +589,7 @@ private:
     bool addUmaOpen_ = false, addCarOpen_ = false, addFocus_ = false;
     std::string pendingAddCar_;  // Add menu: the Uma list shown inline
     char sceneName_[64] = {};
+    int sceneNameSeen_ = 0;  // PanelData::sceneNameSerial last copied into sceneName_
     std::string scenePick_;  // the scene shown big in the Scene panel (CharaStudio's preview)
     int confirm_ = 0;        // Unsaved changes popup: 1 New scene, 2 close the studio, 3 quit the game
     void ConfirmPopup(PanelActions& act);
@@ -616,9 +635,11 @@ private:
     void LightPanel(const PanelData& data, PanelActions& act);
     int lastLightSel_ = -1, pendingAddLight_ = -1;
     int lastCamSel_ = -1;
+    int lastCam_ = -1;  // the camera looked through / selected last (V, Numpad 0, O with none selected)
     std::string sceneDelete_;  // the scene whose Delete was pressed once (a second press deletes)
     bool localAxes_ = false;  // gizmo orientation: false = Global (world X / Y / Z), true = Local (the selection's own)
-    void OrientationBar();
+    void OrientationBar(const PanelData& data, PanelActions& act);
+    int HotCam(const PanelData& data);
     // Rigify's foot roll control: a yellow arc behind each IK foot's heel; dragged up / down = roll (heel up / toes up)
     struct RollDrag { bool on = false; int foot = 0; float startY = 0, start = 0; } roll_;
     void FootRollHandles(PoseSettings& pose, const PanelData& data);

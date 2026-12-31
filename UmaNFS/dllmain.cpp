@@ -649,8 +649,10 @@ float g_lastCmd = 0, g_lastPos[2] = {};  // the runner's world speed last step, 
 // AI Umas run (session 17, step 1): each Uma slot car the AI drives gets its own runner with her slot's stats; the
 // car's AI steers, the runner sets the forward speed. Speed brain (session 20): cruise, gentle braking on the car AI's
 // hard brakes, chase bursts while behind the player, final spurt when her HP lasts to the finish.
-void StepAiUmas(float dt) {
-    struct Ai {
+// a recording or a playback starts (Game::ReplayGeneration, session 41): the AI Umas and her runner start over at
+// their next step, the same way in both, so the replay's world matches the recorded one step by step
+bool g_aiStartOver = false, g_runnerStartOver = false;
+struct AiUma {
         gameplay::Runner r; int slot = -1; float lastSeen = 0;
         float lastProgress = -1, rate = 0;  // race share per second, smoothed
         bool spurt = false, burst = false;
@@ -658,12 +660,12 @@ void StepAiUmas(float dt) {
         int statsVer = -1;
         float stuck = 0, backUp = 0;  // seconds stopped against something; seconds left backing out
         float finishSpeed = -1;       // past the line: easing down to a jog (-1 = still racing)
-    };
-    static std::map<uintptr_t, Ai> ais;
-    static bool wasReplay = false;  // a replay starts: every AI Uma starts again as at the race's first step
-    const bool replay = game::Current->ReplayPlaying();
-    if (replay && !wasReplay) ais.clear();
-    wasReplay = replay;
+};
+std::map<uintptr_t, AiUma> g_ais;  // by car (file scope: replay snapshots copy it, session 41)
+void StepAiUmas(float dt) {
+    using Ai = AiUma;
+    auto& ais = g_ais;
+    if (g_aiStartOver) { ais.clear(); g_aiStartOver = false; }  // recording / playback start: as at the race's first step
     game::Game* g = game::Current;
     game::Game::OtherUma others[64];  // every Uma runs, drawn or not (Ug2Online: up to 40 players)
     const int n = g_cfg.runner && g_cfg.aiRunners ? g->OtherUmas(others, 64) : 0;
@@ -763,7 +765,57 @@ void StepAiUmas(float dt) {
         it = g_worldTime - it->second.lastSeen > 2 ? ais.erase(it) : std::next(it);
 }
 
+// Replay snapshots (session 41): everything of ours that steers the world, at the start of a step
+struct SimSnap {
+    gameplay::Runner runner;
+    float lastPos[2] = {}, lastCmd = 0, worldTime = 0;
+    bool runnerReady = false, gameDriven = false;
+    bool aiStartOver = false, runnerStartOver = false;  // asked for, not done yet (the race's first step)
+    std::map<uintptr_t, AiUma> ais;
+    std::vector<uint8_t> game;  // the game layer's own (Game::SaveRaceSim)
+};
+std::map<uint32_t, SimSnap> g_simSnaps;  // while recording: by the game's world clock (Game::WorldClock)
 void SimTick(float dt) {
+    {   // replays (session 41): a recording or playback start. Mid-race replays begin a few seconds back with the
+        // world put back there, and the race resumes where it was after one: our state as it was at that world time,
+        // kept while recording. Not kept (a race's start, a replay from its start): everything starts over
+        game::Game* gg = game::Current;
+        static int replayGen = -1;
+        const int rg = gg->ReplayGeneration();
+        const uint32_t clock = gg->WorldClock();
+        if (rg != replayGen) {
+            if (replayGen >= 0) {
+                // a new race's recording starts at GO, the game still driving (countdown): nothing kept is hers. The
+                // clock starts again with each race load, so an old race's state could sit at this very value
+                if (gg->ReplayRecording() && g_gameDriven) g_simSnaps.clear();
+                const auto it = g_simSnaps.find(clock);
+                if (it != g_simSnaps.end()) {
+                    const SimSnap& s = it->second;
+                    g_runner = s.runner; g_lastPos[0] = s.lastPos[0]; g_lastPos[1] = s.lastPos[1]; g_lastCmd = s.lastCmd;
+                    g_worldTime = s.worldTime; g_runnerReady = s.runnerReady; g_gameDriven = s.gameDriven;
+                    g_ais = s.ais;
+                    gg->LoadRaceSim(s.game);
+                    g_aiStartOver = s.aiStartOver; g_runnerStartOver = s.runnerStartOver;
+                    printf("[Uma] replay: our state put back to world clock %u (%zu kept)\n", clock, g_simSnaps.size());
+                } else {
+                    g_aiStartOver = true; g_runnerStartOver = true; gg->ResetRaceSim();
+                    if (gg->ReplayRecording()) g_simSnaps.clear();  // a new recording (race start)
+                    printf("[Uma] replay: no state kept at world clock %u (%zu kept): starting over\n", clock, g_simSnaps.size());
+                }
+            }
+            replayGen = rg;
+        }
+        if (gg->ReplayRecording()) {  // kept at this step's start, the last 2 minutes or so
+            SimSnap& s = g_simSnaps[clock];
+            s.runner = g_runner; s.lastPos[0] = g_lastPos[0]; s.lastPos[1] = g_lastPos[1]; s.lastCmd = g_lastCmd;
+            s.worldTime = g_worldTime; s.runnerReady = g_runnerReady; s.gameDriven = g_gameDriven;
+            s.aiStartOver = g_aiStartOver; s.runnerStartOver = g_runnerStartOver;
+            s.ais = g_ais;
+            s.game = gg->SaveRaceSim();
+            // the oldest go, but never the race's start: a replay may begin there however long the race is
+            while (g_simSnaps.size() > 8000) g_simSnaps.erase(std::next(g_simSnaps.begin()));
+        }
+    }
     g_worldTime += dt;
     game::Current->SetUmaTank(g_cfg.tankMode);
     StepAiUmas(dt);
@@ -776,7 +828,7 @@ void SimTick(float dt) {
     g->SetPlayerEngineMuted(g_cfg.runner && hers);
     g->SetPlayerHeadlightPatch(!hers);
     g->SetPlayerRunnerRules(g_cfg.runner && hers);  // no engine heat / blown engine / "totalled" for her
-    const float lastCmd = g_lastCmd;
+    float lastCmd = g_lastCmd;
     g_lastCmd = 0;  // set again at the end of a step she ran
     if (!g_cfg.runner || !hers || !g->GetPlayerMotion(m)) {
         g_runnerReady = false;
@@ -852,11 +904,16 @@ void SimTick(float dt) {
     static bool replaying = false;
     const bool replay = g->ReplayInput(bits);
     if (replay != replaying) printf("[Uma] replay %s\n", replay ? "playing back her recorded input" : "over");
-    if (replay && !replaying) {  // as at the race's first step: standing, full HP (the recording started that way)
+    replaying = replay;
+    if (g_runnerStartOver) {  // recording / playback start (SimTick): standing, full HP, no wall hit carried over
+        g_runnerStartOver = false;
         g_runner.Reset(m.yaw);
         g_runner.RefillHp();
+        g_lastPos[0] = m.pos[0]; g_lastPos[1] = m.pos[1];
+        lastCmd = 0;
+        g_crash = false;
+        printf("[Uma] runner starts over (replay recording / playback)\n");
     }
-    replaying = replay;
     gameplay::RunnerInput in;
     in.throttle = bits & 1 ? 1.0f : 0.0f;
     in.brake = bits & 2 ? 1.0f : 0.0f;
@@ -1172,6 +1229,11 @@ struct StudioUma {
     // an added Uma (scene index > 0): her own model (never the outfit cache's, so two of one outfit work), loaded on
     // a worker thread (StudioUmaThread), uploaded on the game thread (PumpStudioUmas)
     int outfit = -1, slot = -1;
+    // her own outfit / Uma (Add Uma, the outfit list, scene files, undo); Uma switch markers change outfit / slot for
+    // a while, never these (-1: as outfit / slot)
+    int homeOutfit = -1, homeSlot = -1;
+    // the model drawn while the next one loads (an outfit change / Uma switch shows the old one until the new is up)
+    std::unique_ptr<render::CharacterRenderer> oldOwn;
     std::unique_ptr<render::CharacterRenderer> own;
     std::unique_ptr<Locomotion> ownLoco;
     std::atomic<bool> loading{false};
@@ -1264,6 +1326,7 @@ void PickAudioFile(const std::string& dir) {
     }).detach();
 }                           // the animator's scene timeline (M1)
 float g_tlApplied = -1;                          // the playhead time the poses were last set for
+bool g_animPosed = false;                        // AnimStep posed the scene from its keys this frame (scene undo)
 // undo across the studio (Vasya: markers were not undone): each Uma keeps her own pose stack (Undo.h), the timeline
 // its own (markers + keys); this journal says which one took each step, so Ctrl+Z / redo walk them in order
 // one step = every stack changed in one frame (session 33: several selected Umas moved together undo together)
@@ -1283,6 +1346,10 @@ struct SceneSnap {
     float ambient = 1;
     std::vector<float> car; std::vector<studio::ObjKey> carKeys[studio::StudioCar::kGroups];  // the studio car's pose (PackCar) and keys
     std::vector<studio::StudioCar> added;  // cars added by model (session 34), whole
+    // not compared: each Uma's pose (parallel to ids) and the playhead as they were. A step back over changed keys
+    // puts her pose back as it was, instead of posing her from the keys (which threw away a move not keyed yet)
+    std::vector<studio::UndoState> poses;
+    float time = 0;
     std::string Key() const {
         std::string k = anim.Key();
         auto raw = [&](const void* d, size_t n) { k.append(static_cast<const char*>(d), n); };
@@ -1316,11 +1383,33 @@ struct SceneSnap {
 };
 class SceneUndo {
 public:
+    // the animator just posed the scene (scrubbing, playing): cameras, lights and cars moved by their keys are not an
+    // edit. now becomes the state without a step, unless something else changed too (keys, settings, what is in it):
+    // each scrub of a scene with a keyed camera was an undo step and emptied the redo list (Vasya session 41)
+    void Rebase(const SceneSnap& now) {
+        if (!have_) return;
+        SceneSnap a = cur_, b = now;
+        for (SceneSnap* s : {&a, &b}) {
+            for (auto& c : s->cams) if (!c.keys.empty() || c.orbit) { studio::RenderCam o; memcpy(c.eye, o.eye, sizeof c.eye); memcpy(c.rot, o.rot, sizeof c.rot); c.fov = o.fov; }
+            for (auto& l : s->lights) if (!l.keys.empty()) {
+                studio::StudioLight o; memcpy(l.pos, o.pos, sizeof l.pos); memcpy(l.rot, o.rot, sizeof l.rot); memcpy(l.color, o.color, sizeof l.color); l.strength = o.strength;
+            }
+            bool carKeyed = false;
+            for (const auto& ck : s->carKeys) carKeyed |= !ck.empty();
+            if (carKeyed) s->car.clear();
+            for (auto& c : s->added) {
+                bool keyed = false;
+                for (const auto& ck : c.keys) keyed |= !ck.empty();
+                if (keyed) studio::UnpackCar(std::vector<float>(29, 0.0f), c);
+            }
+        }
+        if (a.Key() == b.Key()) { cur_ = now; curKey_ = now.Key(); }
+    }
     bool Track(const SceneSnap& now, bool busy) {
         if (!have_) { cur_ = now; curKey_ = now.Key(); have_ = true; return false; }
         if (busy) return false;
         std::string key = now.Key();
-        if (key == curKey_) return false;
+        if (key == curKey_) { cur_.poses = now.poses; cur_.time = now.time; return false; }
         undo_.push_back(std::move(cur_));
         if (undo_.size() > 200) undo_.erase(undo_.begin());
         redo_.clear();
@@ -1458,7 +1547,7 @@ DWORD WINAPI StudioUmaThread(void* p) {
     u.loading = false;
     return 0;
 }
-bool LoadStudioUmaOutfit(StudioUma& u, int o);
+bool LoadStudioUmaOutfit(StudioUma& u, int o, bool home = true);
 // game thread: upload finished loads, free deleted Umas (never while their thread runs)
 void PumpStudioUmas(IDirect3DDevice9* dev) {
     for (size_t i = 1; i < g_scene.size();) {
@@ -1466,17 +1555,21 @@ void PumpStudioUmas(IDirect3DDevice9* dev) {
         if (u.loading) { ++i; continue; }
         if (!u.dead && u.wantOutfit >= 0) {  // a scene's outfit for an Uma added in her first one
             const int o = u.wantOutfit; u.wantOutfit = -1;
-            u.own.reset(); u.ownLoco.reset();
-            LoadStudioUmaOutfit(u, o);
+            LoadStudioUmaOutfit(u, o);  // (a scene load / undo: her own)
             ++i; continue;
         }
-        if (!u.dead && !u.model && u.own) {
+        if (!u.dead && u.own && u.model != u.own.get()) {
             if (u.own->Prepared() && u.own->Upload(dev)) {
+                if (u.model) { g_modelState.erase(u.model); g_locos.erase(u.model); }  // the old one shown meanwhile
                 u.model = u.own.get();
+                u.listsFor = nullptr;
                 g_locos[u.model] = std::move(u.ownLoco);
+                u.oldOwn.reset();
             } else {
                 printf("[Uma] studio: added Uma not loaded: %s\n", u.own->Error().c_str());
-                u.dead = true;
+                u.own.reset(); u.ownLoco.reset();
+                if (u.model) u.own = std::move(u.oldOwn);  // the old one stays
+                else u.dead = true;
             }
         }
         if (u.dead) {
@@ -1491,11 +1584,27 @@ void PumpStudioUmas(IDirect3DDevice9* dev) {
 }
 // Add Uma: outfit o beside the active one (to the right on screen), same turn, on the ground, T-pose
 // start loading outfit o into u (her own new model); the old one is freed (game thread, not while it loads)
-bool LoadStudioUmaOutfit(StudioUma& u, int o) {
+int SlotOfOutfit(int o) {
+    for (size_t s = 0; s < g_slotOutfits.size(); ++s)
+        if (o >= g_slotOutfits[s].first && o < g_slotOutfits[s].first + g_slotOutfits[s].count) return int(s);
+    return -1;
+}
+int OutfitByFolderAny(const std::string& folder) {
+    for (size_t o = 0; o < g_outfitFolders.size(); ++o) if (_stricmp(g_outfitFolders[o].c_str(), folder.c_str()) == 0) return int(o);
+    return -1;
+}
+int HomeOutfit(const StudioUma& u) { return u.homeOutfit >= 0 ? u.homeOutfit : u.outfit; }
+int HomeSlot(const StudioUma& u) { return u.homeSlot >= 0 ? u.homeSlot : u.slot; }
+// home: her own outfit from now on (false: an Uma switch marker's, for a while)
+bool LoadStudioUmaOutfit(StudioUma& u, int o, bool home) {
     if (u.loading || o < 0 || o >= int(g_outfitFolders.size())) return false;
-    if (u.model) { g_modelState.erase(u.model); g_locos.erase(u.model); u.model = nullptr; }
+    // the drawn model stays drawn until the new one is uploaded (PumpStudioUmas); one loaded but not uploaded yet goes
+    if (u.own && u.model == u.own.get()) u.oldOwn = std::move(u.own);
+    u.own.reset(); u.ownLoco.reset();
     u.outfit = o;
-    u.listsFor = nullptr;
+    const int s = SlotOfOutfit(o);
+    if (s >= 0) u.slot = s;
+    if (home) { u.homeOutfit = o; u.homeSlot = u.slot; }
     u.own = std::make_unique<render::CharacterRenderer>();
     u.loading = true;
     if (HANDLE t = CreateThread(nullptr, 0, StudioUmaThread, &u, 0, nullptr)) { CloseHandle(t); return true; }
@@ -1780,13 +1889,46 @@ void EndRender(bool done) {
     g_renderStatus = (done ? "rendered " : "stopped ") + g_render.name + " (" + std::to_string(g_render.frame) + " frames) to UmaStudio\\renders";
     printf("[Uma] studio %s\n", g_renderStatus.c_str());
 }
+bool StudioUmaLoading();
 // before the panel: this frame's picture is frame i once the waits are over
 void RenderCapture() {
     if (!g_render.on || g_render.wait <= 0) return;
     if (g_render.world && game::Current->WorldTimePending()) return;  // the world still stepping to this frame
+    if (StudioUmaLoading()) { g_render.wait = 2; return; }  // an Uma switch loading: her frame after it is drawn
     if (--g_render.wait > 0) return;
     g_render.rec.AddFrame(game::Current->Device(), g_render.frame);
     ++g_render.frame;
+}
+
+// the time the scene is posed at. Playing, a timeline slower than the screen steps on its frames (10 fps looks like 10
+// fps); one about as fast as the screen runs smoothly: stepping it showed some frames twice and skipped others, as the
+// two rates never quite meet (Vasya session 41: jerky). Renders stand on exact frames (not playing)
+float TimelineShown() {
+    return g_tl.playing && g_tl.fps < 45 ? std::floor(g_tl.time * g_tl.fps + 1e-4f) / g_tl.fps : g_tl.time;
+}
+// Uma switch markers (session 41): each added Uma wears the outfit the markers ask for at t, else her own; one load
+// at a time per Uma (a switch asked while she loads waits for it). markers false: her own (not animating)
+void ApplyUmaSwitches(float t, bool markers) {
+#ifndef NFSUMA_SHOWCASE
+    markers = false;  // a showcase-build tool (session 41): the public build keeps every Uma in her own outfit
+#endif
+    for (size_t i = 1; i < g_scene.size(); ++i) {
+        StudioUma& u = *g_scene[i];
+        if (u.dead || u.loading || u.wantOutfit >= 0) continue;
+        int want = HomeOutfit(u);
+        if (markers)
+            if (const std::string* f = g_tl.UmaOutfitAt(u.id, t)) { const int o = OutfitByFolderAny(*f); if (o >= 0) want = o; }
+        if (want >= 0 && want != u.outfit && LoadStudioUmaOutfit(u, want, false))
+            printf("[Uma] studio: Uma %d switch -> %s (t %.3f)\n", u.id, g_outfitFolders[want].c_str(), t);
+    }
+}
+// the render waits while an Uma switch / outfit is still loading (its frame would show the old Uma)
+bool StudioUmaLoading() {
+    for (size_t i = 1; i < g_scene.size(); ++i) {
+        const StudioUma& u = *g_scene[i];
+        if (!u.dead && (u.loading || u.wantOutfit >= 0 || (u.own && u.model != u.own.get()))) return true;
+    }
+    return false;
 }
 
 void AnimStep(const studio::PanelActions& a) {
@@ -1831,7 +1973,8 @@ void AnimStep(const studio::PanelActions& a) {
         for (auto it = g_videoSounds.begin(); it != g_videoSounds.end();) it = want.count(it->first) ? std::next(it) : g_videoSounds.erase(it);
         lastT = g_tl.time;
     }
-    if (!g_studioUi.Animating() && !g_export.on) { g_tlApplied = -1; return; }
+    if (!g_studioUi.Animating() && !g_export.on) { g_tlApplied = -1; ApplyUmaSwitches(0, false); return; }
+    ApplyUmaSwitches(TimelineShown(), true);
     StudioUma& act = StudioCur();
     auto stateOf = [](const StudioUma& u) { return studio::UndoState::Of(u.pose, u.fk); };
     // playing: the pose steps on the timeline's frames (10 fps looks like 10 fps); scrubbing snaps already
@@ -1859,7 +2002,7 @@ void AnimStep(const studio::PanelActions& a) {
             }
         }
     }
-    const float t = g_tl.playing ? std::floor(g_tl.time * g_tl.fps + 1e-4f) / g_tl.fps : g_tl.time;
+    const float t = TimelineShown();
     const int selCam = g_studioUi.SelectedCamIndex(), selLight = g_studioUi.SelectedLightIndex();
     if (a.insertKey && selCam >= 0 && selCam < int(g_cams.size())) {  // M3: a render camera
         studio::RenderCam& c = g_cams[selCam];
@@ -1895,8 +2038,12 @@ void AnimStep(const studio::PanelActions& a) {
         return;
     }
     if (t != g_tlApplied || a.keysEdited) {
-        if (g_tlApplied >= 0 && std::fabs(t - g_tlApplied) > 1.5f / g_tl.fps) ResetStudioSprings();  // a jump, not a step
+        // a jump, not a step. Playing: only a loop back or a long stall (a 60 fps timeline in a game at 30 fps moves 2
+        // frames at a time: hair and skirts started over every frame, Vasya session 41)
+        const float moved = t - g_tlApplied;
+        if (g_tlApplied >= 0 && (g_tl.playing ? moved < 0 || moved > 0.25f : std::fabs(moved) > 1.5f / g_tl.fps)) ResetStudioSprings();
         g_tlApplied = t;
+        g_animPosed = true;
         for (auto& up : g_scene) {
             StudioUma& u = *up;
             if (u.dead || u.anim.Empty()) continue;
@@ -1913,8 +2060,23 @@ void AnimStep(const studio::PanelActions& a) {
         for (int i = 0; i < int(g_cams.size()); ++i) {
             studio::RenderCam& c = g_cams[i];
             std::vector<float> v;
-            if (!studio::ObjEvaluate(c.keys, t, v)) continue;
-            studio::UnpackCam(v, c);
+            const bool keyed = studio::ObjEvaluate(c.keys, t, v);
+#ifdef NFSUMA_SHOWCASE
+            const bool orbit = c.orbit;
+#else
+            const bool orbit = false;  // the showcase build's camera orbit (session 41): off in the public build
+#endif
+            if (!keyed && !orbit) continue;
+            if (keyed) studio::UnpackCam(v, c);
+            if (orbit) {  // session 41: round orbitPivot from orbitEye / orbitRot, turned about world Z by speed x t
+                const float ang = c.orbitSpeed * t * 0.0174533f, ca = std::cos(ang), sa = std::sin(ang);
+                auto turn = [&](const float* in, float* out) { out[0] = in[0] * ca - in[1] * sa; out[1] = in[0] * sa + in[1] * ca; out[2] = in[2]; };
+                const float d[3] = {c.orbitEye[0] - c.orbitPivot[0], c.orbitEye[1] - c.orbitPivot[1], c.orbitEye[2] - c.orbitPivot[2]};
+                float r[3];
+                turn(d, r);
+                for (int k = 0; k < 3; ++k) c.eye[k] = c.orbitPivot[k] + r[k];
+                for (int row = 0; row < 3; ++row) turn(c.orbitRot + row * 3, c.rot + row * 3);
+            }
             c.applied = studio::PackCam(c);
             if (i == g_lookCam) {
                 float yaw, pitch;
@@ -1991,8 +2153,13 @@ void AnimStep(const studio::PanelActions& a) {
 // the scene as it is now -> file (+ the thumbnail: this frame's back buffer, taken before the panel is drawn)
 // autosave = the periodic crash copy (session 36): written to a .tmp and moved over the last one (a crash mid-write
 // keeps the previous), the scene stays "unsaved" (the Unsaved changes popup still asks)
+// the scene being worked on (session 41): set by a save and a load; an autosave keeps it as its origin, and loading
+// the autosave puts it back in the panel's name box (g_sceneNameSerial tells the panel)
+std::string g_sceneName;
+int g_sceneNameSerial = 0;
 void SaveStudioScene(const std::string& name, bool autosave = false) {
     studio::SceneFile s;
+    if (autosave) s.origin = g_sceneName;
     s.haveView = true;
     g_studio.GetView(s.eye, s.yaw, s.pitch);
     s.cams = g_cams;
@@ -2009,12 +2176,14 @@ void SaveStudioScene(const std::string& name, bool autosave = false) {
     for (auto& c : s.addedCars) for (auto& ck : c.keys) for (auto& k : ck) k.sel = false;
     if (g_car.present) { s.playerKind = "car"; s.playerName = g_car.type; }
     else { s.playerKind = "uma"; if (!g_scene.empty() && g_scene[0]->slot >= 0 && g_scene[0]->slot < int(g_slotNames.size())) s.playerName = g_slotNames[g_scene[0]->slot]; }
+    std::vector<int> savedIds;  // by s.umas
     for (size_t i = 0; i < g_scene.size(); ++i) {
         const StudioUma& u = *g_scene[i];
         if (i > 0 && (u.dead || !u.model)) continue;
         studio::SceneUmaFile f;
-        if (u.slot >= 0 && u.slot < int(g_slotNames.size())) f.slot = g_slotNames[u.slot];
-        if (u.outfit >= 0 && u.outfit < int(g_outfitFolders.size())) f.outfit = g_outfitFolders[u.outfit];
+        const int hs = HomeSlot(u), ho = HomeOutfit(u);  // her own, not an Uma switch marker's
+        if (hs >= 0 && hs < int(g_slotNames.size())) f.slot = g_slotNames[hs];
+        if (ho >= 0 && ho < int(g_outfitFolders.size())) f.outfit = g_outfitFolders[ho];
         f.pose = u.pose;
         f.fkOn = u.fk.on; f.bones = u.fk.bones;
         memcpy(f.groupOn, u.fk.groupOn, sizeof f.groupOn);
@@ -2022,6 +2191,13 @@ void SaveStudioScene(const std::string& name, bool autosave = false) {
         f.keys = u.anim.keys;
         for (auto& k : f.keys) k.sel = false;
         s.umas.push_back(f);
+        savedIds.push_back(u.id);
+    }
+    for (auto& mk : s.timeline.markers) {  // Uma switch markers: the Uma's id -> her place in the file
+        if (mk.uma < 0) continue;
+        const auto at = std::find(savedIds.begin(), savedIds.end(), mk.uma);
+        mk.uma = at == savedIds.end() ? -1 : int(at - savedIds.begin());
+        if (mk.uma < 0) mk.outfit.clear();
     }
     const std::string dir = StudioSceneDir();
     CreateDirectoryA(dir.substr(0, dir.find_last_of('\\')).c_str(), nullptr);
@@ -2037,7 +2213,7 @@ void SaveStudioScene(const std::string& name, bool autosave = false) {
     } else {
         ok = studio::SaveSceneFile(file, s);
         if (ok) studio::SaveScreenshotTo(game::Current->Device(), dir + "\\" + name + ".png");
-        if (ok) g_sceneDirty = false;
+        if (ok) { g_sceneDirty = false; g_sceneName = name; }
         g_sceneStatus = ok ? "saved " + name + " (" + std::to_string(s.umas.size()) + " Umas)" : "could not save " + name;
     }
     printf("[Uma] studio scene %s\n", g_sceneStatus.c_str());
@@ -2088,11 +2264,14 @@ void LoadStudioScene(const std::string& name) {
     g_studioOutfit0 = o0;
     me.listsFor = nullptr;
     int missing = 0;
+    std::vector<int> loadedIds(s.umas.size(), -1);  // by s.umas: the Uma's id (Uma switch markers)
+    loadedIds[0] = me.id;
     for (size_t i = 1; i < s.umas.size(); ++i) {
         const int slot = SlotByName(s.umas[i].slot);
         if (slot < 0) { ++missing; continue; }
         AddStudioUma(slot);
         StudioUma& u = *g_scene.back();
+        loadedIds[i] = u.id;
         ApplySceneUma(u, s.umas[i]);
         memcpy(u.pose.homePos, u.pose.pos, sizeof u.pose.pos); u.pose.homeSet = true;  // Reset place: as loaded
         memcpy(u.pose.homeRot, u.pose.rot, sizeof u.pose.rot);
@@ -2131,13 +2310,18 @@ void LoadStudioScene(const std::string& name) {
         }
     }
     g_tl.fps = s.timeline.fps; g_tl.end = s.timeline.end; g_tl.loop = s.timeline.loop; g_tl.markers = s.timeline.markers;
+    for (auto& mk : g_tl.markers)  // Uma switch markers: her place in the file -> her id
+        if (mk.uma >= 0) mk.uma = mk.uma < int(loadedIds.size()) ? loadedIds[mk.uma] : -1;
     g_tl.audio = s.timeline.audio; g_tl.audioOffset = s.timeline.audioOffset; g_tl.audioVolume = s.timeline.audioVolume;
     g_tl.time = 0; g_tl.playing = false; g_tlApplied = -1;  // the keyed pose at frame 0 next frame
     if (s.mode >= 0) g_studioUi.SetAnimating(s.mode == 1);
     g_animUndo.Clear(); g_undoJournal.clear(); g_redoJournal.clear();
     g_su = &StudioActive();
     g_sceneDirty = false;
-    g_sceneStatus = "loaded " + name + (missing ? " (" + std::to_string(missing) + " Umas not installed)" : "");
+    g_sceneName = _stricmp(name.c_str(), "Autosave") == 0 ? s.origin : name;  // an autosave: the scene it was made from
+    ++g_sceneNameSerial;
+    g_sceneStatus = "loaded " + name + (missing ? " (" + std::to_string(missing) + " Umas not installed)" : "")
+                  + (g_sceneName != name && !g_sceneName.empty() ? ", autosave of " + g_sceneName : "");
     printf("[Uma] studio scene %s\n", g_sceneStatus.c_str());
 }
 
@@ -2145,6 +2329,7 @@ void LoadStudioScene(const std::string& name) {
 // a scene undo / redo step: Umas no longer in it leave, deleted ones come back (their last state, their keys),
 // cameras / lights / markers as they were
 void RestoreSceneSnap(const SceneSnap& s) {
+    const bool sameTime = std::fabs(s.time - g_tl.time) < 0.5f / std::max(1.0f, g_tl.fps);
     g_tl.markers = s.anim.markers;
     auto live = [](int id) -> StudioUma* {
         for (auto& up : g_scene) if (!up->dead && up->id == id) return up.get();
@@ -2174,11 +2359,23 @@ void RestoreSceneSnap(const SceneSnap& s) {
             LoadStudioUmaOutfit(*u, it->second.outfit);
             printf("[Uma] studio undo: Uma %d back (%s)\n", u->id, g_outfitFolders[it->second.outfit].c_str());
         }
-        if (k < s.anim.tracks.size()) u->anim.keys = s.anim.tracks[k];
+        if (k < s.anim.tracks.size()) {
+            studio::AnimSnap was, will;
+            was.tracks.push_back(u->anim.keys); will.tracks.push_back(s.anim.tracks[k]);
+            for (auto& key : was.tracks[0]) key.sel = false;
+            const bool changed = was.Key() != will.Key();
+            u->anim.keys = s.anim.tracks[k];
+            if (changed && sameTime && k < s.poses.size()) {  // her keys changed: her pose as it was with those keys
+                s.poses[k].To(u->pose, u->fk);
+                u->lastXY[0] = u->pose.pos[0]; u->lastXY[1] = u->pose.pos[1];
+                u->undo.Rebase(u->pose, u->fk);
+                u->animState = studio::UndoState::Of(u->pose, u->fk); u->animKey = u->animState.Key();
+            }
+        }
         if (k < s.outfits.size()) {  // an outfit change is a step too
             const int o = s.outfits[k];
             if (u == g_scene[0].get()) { if (g_studioOutfit0 != o) { g_studioOutfit0 = o; u->listsFor = nullptr; } }
-            else if (o >= 0 && o != u->outfit && o != u->wantOutfit) {
+            else if (o >= 0 && o != HomeOutfit(*u) && o != u->wantOutfit) {
                 if (u->loading) u->wantOutfit = o; else LoadStudioUmaOutfit(*u, o);
             }
         }
@@ -2194,7 +2391,15 @@ void RestoreSceneSnap(const SceneSnap& s) {
     SetAddedCars(s.added);
     if (g_lookCam >= int(g_cams.size())) g_lookCam = -1;
     if (g_studioUi.pinCam >= int(g_cams.size())) g_studioUi.pinCam = -1;
-    g_tlApplied = -1;  // pose again from the restored keys
+    // the snapshot holds everything as it stood at its playhead: posing the scene from its keys again would undo the
+    // part of the step that was not keyed, count as a new edit and empty the redo list (Vasya session 41: undo, then
+    // redo did nothing). Only when the playhead has moved since are the keys asked
+    g_tlApplied = sameTime ? TimelineShown() : -1.0f;
+    if (g_lookCam >= 0) {  // looking through: the view goes with the camera, or it would drag it straight back
+        float yaw, pitch;
+        studio::CamYawPitch(g_cams[g_lookCam], yaw, pitch);
+        g_studio.SetView(g_cams[g_lookCam].eye, yaw, pitch);
+    }
     g_su = &StudioActive();
 }
 void NewStudioScene() {
@@ -2219,6 +2424,7 @@ void NewStudioScene() {
     g_animUndo.Clear(); g_undoJournal.clear(); g_redoJournal.clear();
     g_su = &StudioActive();
     g_sceneDirty = false;
+    g_sceneName.clear(); ++g_sceneNameSerial;
     g_sceneStatus = "new scene";
     printf("[Uma] studio scene %s\n", g_sceneStatus.c_str());
 }
@@ -2539,6 +2745,7 @@ void StudioPanel() {
         s.name = u.slot >= 0 && u.slot < int(g_slotDisplay.size()) && !g_slotDisplay[u.slot].empty() ? g_slotDisplay[u.slot]
                : u.outfit >= 0 ? g_outfitFolders[u.outfit] : u.uma;
         s.loading = i > 0 && !u.model;
+        s.id = u.id;
         s.haveRoot = u.haveRoot; memcpy(s.root, u.root, sizeof s.root); memcpy(s.head, u.head, sizeof s.head); s.limbs = u.limbs;
         s.pose = &g_scene[i]->pose;
         d.sceneUmas.push_back(s);
@@ -2555,6 +2762,16 @@ void StudioPanel() {
             std::sort(addList.begin(), addList.end());
         }
         d.addList = addList;
+        // (name, her first outfit's folder) in the game's order (slots as the car select lists them)
+        static std::vector<std::pair<std::string, std::string>> switchList;
+        if (switchList.empty())
+            for (size_t sl = 0; sl < g_slotOutfits.size(); ++sl) {
+                if (g_slotOutfits[sl].count <= 0) continue;
+                std::string n = sl < g_slotDisplay.size() && !g_slotDisplay[sl].empty() ? g_slotDisplay[sl]
+                              : sl < g_slotNames.size() ? g_slotNames[sl] : "?";
+                switchList.push_back({n, g_outfitFolders[g_slotOutfits[sl].first]});
+            }
+        d.switchList = switchList;
         const StudioUma& act = StudioActive();
         if (act.slot >= 0 && act.slot < int(g_slotOutfits.size())) {
             for (int k = 0; k < g_slotOutfits[act.slot].count; ++k) {
@@ -2574,6 +2791,7 @@ void StudioPanel() {
     if (g_sceneListDirty) ListStudioScenes(g->Device());
     for (const auto& e : g_sceneList) d.scenes.push_back({e.name, e.thumb});
     d.sceneStatus = g_sceneStatus;
+    d.sceneName = g_sceneName; d.sceneNameSerial = g_sceneNameSerial;
     d.cams = &g_cams; d.lookCam = g_lookCam;
     d.lights = &g_lights; d.ambient = &g_ambient; d.cars = StudioCars(); d.carModels = g_carModels; d.carRoom = g->StudioCarRoom(); d.carsAdded = int(g_addedCars.size());
     // the preview: the pinned camera's (Vasya), else the selected one's
@@ -2650,7 +2868,7 @@ void StudioPanel() {
     {   // the active Uma's keyed pose here: the panels colour animated fields (Blender)
         static studio::UndoState eval;
         const StudioUma& au = StudioCur();
-        const float t = g_tl.playing ? std::floor(g_tl.time * g_tl.fps + 1e-4f) / g_tl.fps : g_tl.time;  // as AnimStep poses
+        const float t = TimelineShown();  // as AnimStep poses
         static std::set<std::string> keyed, keyedHere;
         const studio::UndoState live = studio::UndoState::Of(au.pose, au.fk);
         if (g_studioUi.Animating() && !au.anim.Empty() && au.anim.Evaluate(t, eval, nullptr, &live)) {
@@ -2888,17 +3106,22 @@ void StudioPanel() {
     for (auto& up : g_scene)  // all Umas, not only the active one (the Place panel / gizmo move every selected Uma)
         if (!up->dead && up->undo.Track(up->pose, up->fk, g_studioUi.Busy(), up->pose.posSet)) stepGroup.push_back(up.get());
     AnimStep(a);
-    {   // the scene's undo (Umas in it, cameras, lights, markers, keys), after the animator's own changes of this frame
+    // (not while playing: the whole scene copied and compared every frame cost playback time; what changed meanwhile is
+    // seen when it stops)
+    if (g_tl.playing && g_studioUi.Animating()) {
+        if (!stepGroup.empty()) { g_undoJournal.push_back(std::move(stepGroup)); g_redoJournal.clear(); g_sceneDirty = true; g_autosaveDue = true; }
+    } else {   // the scene's undo (Umas in it, cameras, lights, markers, keys), after the animator's own changes of this frame
         SceneSnap s;
         s.anim.markers = g_tl.markers;
         for (auto& up : g_scene) {
             if (up->dead) continue;
             s.ids.push_back(up->id);
-            s.outfits.push_back(up.get() == g_scene[0].get() ? g_studioOutfit0 : (up->wantOutfit >= 0 ? up->wantOutfit : up->outfit));
+            s.outfits.push_back(up.get() == g_scene[0].get() ? g_studioOutfit0 : (up->wantOutfit >= 0 ? up->wantOutfit : HomeOutfit(*up)));
             s.anim.tracks.push_back(up->anim.keys);
+            s.poses.push_back(studio::UndoState::Of(up->pose, up->fk));
             if (up.get() != g_scene[0].get()) {  // an added Uma's last state: she comes back from it after a delete
                 UmaRestore& r = g_umaLast[up->id];
-                r.slot = up->slot; r.outfit = up->outfit; r.pose = up->pose; r.fk = up->fk;
+                r.slot = HomeSlot(*up); r.outfit = HomeOutfit(*up); r.pose = up->pose; r.fk = up->fk;
             }
         }
         for (auto& t : s.anim.tracks) for (auto& k : t) k.sel = false;
@@ -2910,6 +3133,9 @@ void StudioPanel() {
         s.fps = g_tl.fps; s.end = g_tl.end; s.loop = g_tl.loop; s.audio = g_tl.audio; s.audioOffset = g_tl.audioOffset; s.audioVolume = g_tl.audioVolume;
         for (auto& c : s.cams) { c.applied.clear(); for (auto& k : c.keys) k.sel = false; }
         for (auto& l : s.lights) { l.applied.clear(); for (auto& k : l.keys) k.sel = false; }
+        s.time = g_tl.time;
+        if (g_animPosed) g_animUndo.Rebase(s);
+        g_animPosed = false;
         if (g_animUndo.Track(s, g_studioUi.Busy())) stepGroup.push_back(&g_animUndo);
         if (!stepGroup.empty()) { g_undoJournal.push_back(std::move(stepGroup)); g_redoJournal.clear(); g_sceneDirty = true; g_autosaveDue = true; }
         if (g_undoJournal.size() > 400) g_undoJournal.erase(g_undoJournal.begin());
@@ -3277,7 +3503,9 @@ void DrawUmaBody(game::Game* g, IDirect3DDevice9* dev, render::CharacterRenderer
             StudioToModel(m, cam, camLocal);
             haveCam = true;
         }
-        if (menu) {
+        // menus: at the camera, as the game's showroom does; in the studio only for Game's / Camera, Ahead and Target as
+        // in the world (Vasya session 41: the eye target did nothing in the menus)
+        if (menu && !(inStudio && StudioCur().pose.gaze >= 2)) {
             if (haveCam) { for (int i = 0; i < 3; ++i) target[i] = camLocal[i]; look = true; }
         } else {
             // blend the directions from her eyes (~1.4 m up), ahead and to the camera, 10 m out
@@ -3291,7 +3519,9 @@ void DrawUmaBody(game::Game* g, IDirect3DDevice9* dev, render::CharacterRenderer
             }
             for (int i = 0; i < 3; ++i) target[i] = eye[i] + dir[i] * 10;
             if (inStudio && StudioCur().pose.gaze == 3) StudioFreeLook(m, target);
-            look = true;
+            // studio Ahead: straight out of her head, eyes at rest (a point in front of her body made them stay on it as
+            // the head turned, like Target; Vasya session 41)
+            look = !(inStudio && StudioCur().pose.gaze == 2);
         }
         // studio head look-at: its target for this Update (the camera needs camLocal, made above when asked)
         StudioCur().lookOn = false;
@@ -3344,7 +3574,7 @@ void DrawUmaBody(game::Game* g, IDirect3DDevice9* dev, render::CharacterRenderer
         }
         float exprWeight = 0;
         const std::vector<uma::FaceWeight>* expr = g_locomotion.Face(exprWeight);
-        // studio: Eyes / Brows / Mouth each from a preset (else the game's), then the free shape keys on top
+        // studio: Eyes / Brows / Mouth each from a preset (else neutral), then the free shape keys on top
         std::vector<uma::FaceWeight>& studioMix = StudioCur().faceMix;  // kept alive: SetFace keeps the pointer until Update
         if (inStudio) {
             const bool hideEyes = StudioCur().pose.comicEye >= 0 && StudioCur().pose.comicHideEyes;
@@ -3359,8 +3589,11 @@ void DrawUmaBody(game::Game* g, IDirect3DDevice9* dev, render::CharacterRenderer
                     for (int p = 0; p < 3; ++p) {
                         const int f = partFace[p];
                         const bool own = f >= 0 && f < int(StudioCur().faces.size());
-                        const std::vector<uma::FaceWeight>* src = own ? &StudioCur().faces[f].weights : expr;
-                        const float w = (own ? partWeight[p] : exprWeight) * share;
+                        // a part with no preset is neutral, as the whole face is with none set (session 32); it used to
+                        // follow the idle variants' expressions, so touching one shape key brought her idle grins back
+                        // (Vasya session 41)
+                        const std::vector<uma::FaceWeight>* src = own ? &StudioCur().faces[f].weights : nullptr;
+                        const float w = (own ? partWeight[p] : 0.0f) * share;
                         if (src) for (uma::FaceWeight x : *src) if (x.part == p) { x.weight *= w; studioMix.push_back(x); }
                     }
                     for (const auto& [k, w] : keys)
@@ -3761,16 +3994,15 @@ void DrawUmaBody(game::Game* g, IDirect3DDevice9* dev, render::CharacterRenderer
                         break;
                     }
                     // IK targets switched on (or "to the pose"): placed on the hand / foot as drawn now
-                    for (int l = 0; l < 4; ++l) {  // elbow / knee targets: 0.4 m out from the joint, along its bend
+                    for (int l = 0; l < 4; ++l) {  // elbow / knee targets: 0.4 m out from the joint (studio::PlacePole)
                         if (!StudioCur().pose.ikOn[l] || !StudioCur().pose.poleOn[l] || StudioCur().pose.poleSet[l]) continue;
                         float a[3], b[3], c[3];
                         const char* root = l < 2 ? (l == 0 ? "Arm_L" : "Arm_R") : (l == 2 ? "Thigh_L" : "Thigh_R");
                         if (!g_chara.BonePosition(root, a) || !g_chara.BonePosition(studio::IkMidBone(l), b) ||
                             !g_chara.BonePosition(studio::IkEndBone(l), c)) continue;
-                        float out[3] = {b[0] - (a[0] + c[0]) * 0.5f, b[1] - (a[1] + c[1]) * 0.5f, b[2] - (a[2] + c[2]) * 0.5f};
-                        float ol = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
-                        if (ol < 1e-3f) { out[0] = 0; out[1] = 0; out[2] = l >= 2 ? 1.0f : -1.0f; ol = 1; }  // straight
-                        const D3DXVECTOR3 p(b[0] + out[0] / ol * 0.4f, b[1] + out[1] / ol * 0.4f, b[2] + out[2] / ol * 0.4f);
+                        float at[3];
+                        studio::PlacePole(l, a, b, c, 0.4f, at);
+                        const D3DXVECTOR3 p(at[0], at[1], at[2]);
                         D3DXVECTOR3 w; D3DXVec3TransformCoord(&w, &p, &m);
                         StudioCur().pose.poleTarget[l][0] = w.x; StudioCur().pose.poleTarget[l][1] = w.y; StudioCur().pose.poleTarget[l][2] = w.z;
                         StudioCur().pose.poleSet[l] = true;

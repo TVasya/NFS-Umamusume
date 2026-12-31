@@ -1,6 +1,7 @@
 // Animator M1 checks (studio/Anim.*): key placement on frames, interpolation modes, turn blending, camera markers.
 #include "../../studio/Anim.h"
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <string>
 
@@ -161,10 +162,10 @@ int main() {
             return k;
         };
         auto x = [](AnimTrack& k, float t) { UndoState o; k.Evaluate(t, o); return o.pose.pos[0]; };
-        AnimTrack line = track(0, 10, 20);  // straight on: the middle key is passed at speed (~10 / s), not stopped at
+        AnimTrack line = track(0, 10, 20);  // straight on: the middle key is passed at speed, not stopped at (15 / s: Blender's own curve, flat at both ends)
         const float v = (x(line, 1.02f) - x(line, 0.98f)) / 0.04f;
         printf("animtest: through-key speed %.2f\n", v);
-        CHECK(v > 8 && v < 12);
+        CHECK(v > 14.5f && v < 15.5f);
         CHECK(Near(x(line, 1), 10) && Near(x(line, 0), 0) && Near(x(line, 2), 20));
         const float in = (x(line, 1.0f) - x(line, 0.99f)) / 0.01f, out = (x(line, 1.01f) - x(line, 1.0f)) / 0.01f;
         CHECK(std::fabs(in - out) < 1.0f);  // the same speed into and out of the key
@@ -193,6 +194,34 @@ int main() {
         std::vector<float> a, b;
         ObjEvaluate(ok, 0.98f, a); ObjEvaluate(ok, 1.02f, b);
         CHECK((b[0] - a[0]) / 0.04f > 8);
+    }
+    {   // a heavy pose track (30 whole-pose keys, 60 bones, every target on): one evaluation must stay far under a frame
+        AnimTrack t;
+        for (int k = 0; k < 30; ++k) {
+            UndoState x = At(float(k * k % 7), float(k * 20));
+            for (int b = 0; b < 60; ++b) x.bones["Bone_" + std::to_string(b)].euler[0] = float(k * b % 40);
+            for (int l = 0; l < 4; ++l) x.pose.ikSet[l] = x.pose.poleSet[l] = true;
+            t.Set(k * 0.1f, x, 30);
+        }
+        UndoState o;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 100; ++i) t.Evaluate(i * 0.029f, o);
+        printf("animtest: one evaluation %.2f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 100);
+    }
+    {   // the curve through several keys against Blender 5.3.1's F-curve (Auto Clamped, Continuous Acceleration;
+        // tests/animtest/blender_curves.py wrote the numbers)
+#include "blender_curves.inc"
+        float worst = 0;
+        for (const auto& c : kBlenderCurves) {
+            float lo = 1e30f, hi = -1e30f;
+            for (int i = 0; i < c.n; ++i) { lo = std::min(lo, c.v[i]); hi = std::max(hi, c.v[i]); }
+            for (int i = 0; i < kBlenderSamples; ++i) {
+                const float at = c.t[0] + (c.t[c.n - 1] - c.t[0]) * i / (kBlenderSamples - 1);
+                worst = std::max(worst, std::fabs(KeyCurve(c.t, c.v, c.n, at) - c.y[i]) / (hi - lo));
+            }
+        }
+        printf("animtest: against Blender's curves: worst %.3f %% of the range\n", worst * 100);
+        CHECK(worst < 0.002f);
     }
     printf(g_fail ? "animtest: %d FAILED\n" : "animtest: all passed\n", g_fail);
     return g_fail ? 1 : 0;

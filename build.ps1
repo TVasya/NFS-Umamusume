@@ -1,4 +1,7 @@
 # Builds dist\*.asi (Win32 DLL, static CRT). Does not touch the game folder; deploy.ps1 copies.
+# -Showcase: with the tools made for the showcase video (Uma switch markers, Beats..., camera Orbit, marker Ripple;
+# session 41). Never for a release: make_release.ps1 builds without it.
+param([switch]$Showcase)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $vsw = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -26,4 +29,8 @@ $src = @('UmaNFS\dllmain.cpp', 'UmaNFS\core\uma_core.cpp', 'UmaNFS\core\uma_spri
          'UmaNFS\gameplay\Runner.cpp', 'UmaNFS\audio\Footsteps.cpp', 'UmaNFS\audio\Device.cpp', 'UmaNFS\audio\VoicePlayer.cpp', 'UmaNFS\gameplay\VoiceLines.cpp', 'UmaNFS\gameplay\Training.cpp',
 'UmaNFS\render\CharacterRenderer.cpp', 'UmaNFS\render\ToonShader.cpp', 'UmaNFS\render\Subtitles.cpp', 'UmaNFS\render\SelectionOutline.cpp', 'UmaNFS\studio\Studio.cpp', 'UmaNFS\studio\StudioUi.cpp', 'UmaNFS\studio\GameFont.cpp', 'UmaNFS\studio\Fk.cpp', 'UmaNFS\studio\Ik.cpp', 'UmaNFS\studio\SceneFile.cpp', 'UmaNFS\studio\Anim.cpp', 'UmaNFS\audio\Track.cpp', 'UmaNFS\audio\VideoClip.cpp','UmaNFS\studio\Recorder.cpp',
 'UmaNFS\third_party\imgui\imgui.cpp', 'UmaNFS\third_party\imgui\imgui_draw.cpp', 'UmaNFS\third_party\imgui\imgui_tables.cpp', 'UmaNFS\third_party\imgui\imgui_widgets.cpp', 'UmaNFS\third_party\imgui\imgui_impl_dx9.cpp') | ForEach-Object { "`"$root\$_`"" }
-Invoke-Cl 'umanfs' "cl $flags /Zi /LD /I`"$($dx)Include`" $($src -join ' ') /Fe`"$root\dist\NFSUma.asi`" /link /DLL /DEBUG /OPT:REF /PDB:`"$root\dist\NFSUma.pdb`" /LIBPATH:`"$($dx)Lib\x86`" d3d9.lib d3dx9.lib user32.lib gdi32.lib dsound.lib dxguid.lib"
+$umaFlags = if ($Showcase) { "$flags /DNFSUMA_SHOWCASE" } else { $flags }
+Invoke-Cl 'umanfs' "cl $umaFlags /Zi /LD /I`"$($dx)Include`" $($src -join ' ') /Fe`"$root\dist\NFSUma.asi`" /link /DLL /DEBUG /OPT:REF /PDB:`"$root\dist\NFSUma.pdb`" /LIBPATH:`"$($dx)Lib\x86`" d3d9.lib d3dx9.lib user32.lib gdi32.lib dsound.lib dxguid.lib"
+# dist\SHOWCASE_BUILD marks an ASI with the showcase tools: make_release.ps1 refuses it
+$mark = "$root\dist\SHOWCASE_BUILD"
+if ($Showcase) { Set-Content -LiteralPath $mark -Value "NFSUma.asi built with -Showcase" } elseif (Test-Path -LiteralPath $mark) { Remove-Item -LiteralPath $mark }

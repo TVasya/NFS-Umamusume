@@ -368,7 +368,7 @@ const FlushHookFn kOtherFlushHooks[kOtherFlushes] = {Hook_OtherFlush<0>, Hook_Ot
 // drawn over the glass (the glass blends but writes no depth: drawn first, she covered it). Opaque order does not
 // matter with the depth buffer; transparent glass must come after her. On while the studio is open.
 bool g_drawBeforeWorld = false;
-struct PendingShadow { D3DXMATRIX m; D3DXVECTOR3 feet[2]; bool haveFeet; };
+struct PendingShadow { D3DXMATRIX m; D3DXVECTOR3 feet[2]; bool haveFeet; bool fe; };  // fe: asked in a menu pass
 std::vector<PendingShadow> g_pendingShadows;
 bool g_queueShadows = false;
 void FlushPendingShadows();  // below, with DrawShadow
@@ -1464,7 +1464,10 @@ void InstallStudioCam() {
 // its rest wheel drop, as FrontEndCharacterToWorld puts her)
 bool Underground2::GroundAt(float x, float y, float zAbove, float& z) {
     if (*(int*)kGameFlowManager != 3) return GroundHeight(x, y, zAbove, z);
-    z = 0;
+    // the menus' floor away from the cars' turntables (Vasya session 41, measured in the garage: 0.16 m; at 0 an added
+    // Uma stood 16 cm into it and her shadow was hidden under it)
+    constexpr float kMenuFloorZ = 0.16f;
+    z = kMenuFloorZ;
     for (uintptr_t n = *(uintptr_t*)kFeCarList; n && n != kFeCarList; n = *(uintptr_t*)n) {
         if (!*(uintptr_t*)(n + kFeRender) || !*(uint32_t*)(n + kFeReady)) continue;
         const float* p = (const float*)(n + kFePos);
@@ -1723,6 +1726,21 @@ void Underground2::SetStreamingPoint(const float* p) {
 bool Underground2::ReplayPlaying() {
     const uintptr_t mgr = *(uintptr_t*)0x008650B8;
     return mgr && *(int*)mgr;
+}
+// pReplayManager: +0 playing back, +4 recording, +0x8C its stream (sub_575270 reads: +0x24 items read so far, +0x20
+// items in all, +0x10 bit position). A replay restarted from its menu stays in playback; its read count goes back
+int Underground2::ReplayGeneration() {
+    static int gen = 0, lastMode = 0, lastCount = 0;
+    const uintptr_t mgr = *(uintptr_t*)0x008650B8;
+    const int mode = !mgr ? 0 : *(int*)mgr ? 2 : *(int*)(mgr + 4) ? 1 : 0;
+    const uintptr_t stream = mode ? *(uintptr_t*)(mgr + 0x8C) : 0;
+    const int count = stream ? *(int*)(stream + 0x24) : 0;
+    if (mode && (mode != lastMode || count < lastCount)) {
+        ++gen;
+        printf("[Uma] replay %s (read %d, was %d): race state starts over\n", mode == 2 ? "playback starts" : "recording starts", count, lastCount);
+    }
+    lastMode = mode; lastCount = count;
+    return gen;
 }
 
 int SlotOfType(int t);  // car slots, below
@@ -3254,7 +3272,11 @@ void FlushPendingShadows() {
     if (g_pendingShadows.empty()) return;
     std::vector<PendingShadow> q;
     q.swap(g_pendingShadows);
-    if (game::Current) for (const auto& p : q) game::Current->DrawShadow(p.m, p.haveFeet ? p.feet : nullptr);
+    // each as it was asked: the menus' flush (Hook_FeFlush) runs with g_feFrame off, so a menu Uma's shadow probed the
+    // world's road under the garage and jumped between her floor and whatever it hit (Vasya session 41)
+    const bool fe = g_feFrame;
+    if (game::Current) for (const auto& p : q) { g_feFrame = p.fe; game::Current->DrawShadow(p.m, p.haveFeet ? p.feet : nullptr); }
+    g_feFrame = fe;
 }
 }  // namespace
 // shadows asked for while the Umas draw before the world's flush (studio, Hook_PostWorldFlush): the road drawn after
@@ -3262,7 +3284,7 @@ void FlushPendingShadows() {
 
 void Underground2::DrawShadow(const D3DXMATRIX& m, const D3DXVECTOR3* feet) {
     if (g_queueShadows) {
-        PendingShadow p{m, {}, feet != nullptr};
+        PendingShadow p{m, {}, feet != nullptr, g_feFrame};
         if (feet) { p.feet[0] = feet[0]; p.feet[1] = feet[1]; }
         g_pendingShadows.push_back(p);
         return;
@@ -4409,6 +4431,16 @@ namespace {
 constexpr uintptr_t kAddCategory = 0x00530400, kCategoryVtbl = 0x0079CD80, kCategoryThingVtbl = 0x0079B5AC;
 constexpr uintptr_t kShowTwoButtons = 0x00558790, kShowOk = 0x00558430, kStartDim = 0x00538C00;
 constexpr uintptr_t kRefreshHeader = 0x0050DA50;     // IconScrollerMenu::RefreshHeader (thiscall): option name again
+// RefreshHeader = FEngSetLanguageHash(screen[77] / [78], option +44 / +48); FEngSetLanguageHash 0x50C900 marks the
+// string dirty (FEString +28 |= 0x400000) only when the hash differs from its current one (+96). A training keeps the
+// row's hash, so the title kept its old "Lv" until another row was highlighted (Vasya session 41): the current hash
+// is cleared first, so the same hash counts as new and the text is fetched again (TrainingString)
+void RefreshHeaderForced(void* screen) {
+    auto* s = (uint8_t*)screen;
+    for (int k : {77, 78})
+        if (uint8_t* str = *(uint8_t**)(s + k * 4)) *(uint32_t*)(str + 96) = 0;
+    ((void(__fastcall*)(void*, void*))kRefreshHeader)(screen, nullptr);
+}
 constexpr uintptr_t kDialogPkg = 0x00783FE5;          // the dialog package the perf shop passes to ShowTwoButtons
 constexpr uintptr_t kDialogSmallPkg = 0x0078FA24;     // "GenericDialog_SMALL.fng" (its not-enough-cash ShowOk)
 constexpr uintptr_t kPlayerCash = 0x00861E74, kFeGameMode = 0x00850078;  // int; 1 = career
@@ -4561,7 +4593,7 @@ void __fastcall Hook_CategoryNotify(void* self, void* edx, uint32_t msg, void* o
     }
     if (g_noCashUp && (msg == kMsgOkPressed || msg == kMsgOkCancelled)) {
         g_noCashUp = false;
-        ((void(__fastcall*)(void*, void*))kRefreshHeader)(self, nullptr);  // the row title from the stats now (session 36)
+        RefreshHeaderForced(self);  // the row title from the stats now (session 36)
         CategoryStatBars(self);
         return;
     }
@@ -4579,7 +4611,7 @@ void __fastcall Hook_CategoryNotify(void* self, void* edx, uint32_t msg, void* o
         g_pendingRow = -1;
         g_origNotify(self, edx, kMsgDialogNo, obj, a, b);  // undim, not busy
         // the title under the icons keeps the text it was given: set it again (IconScrollerMenu::RefreshHeader)
-        ((void(__fastcall*)(void*, void*))kRefreshHeader)(self, nullptr);
+        RefreshHeaderForced(self);
         CategoryStatBars(self);
         return;
     }
@@ -4955,6 +4987,7 @@ void SweepWalls(uintptr_t car, float* v) {
     }
 }
 
+float g_dragLateral = 0;  // drag: her smoothed sideways speed (reset with the race state: replays, ResetRaceSim)
 void Underground2::DrivePlayer(float yaw, float speed, bool keepTurn) {
     uintptr_t car = PlayerCar();
     if (!car) return;
@@ -4980,7 +5013,7 @@ void Underground2::DrivePlayer(float yaw, float speed, bool keepTurn) {
     // k m/s per unit, smoothed, capped. The driver steers less as she reaches the lane: its own loop stops her there.
     float lateral = 0.0f;
     if (keepTurn) {
-        static float smooth = 0.0f;
+        float& smooth = g_dragLateral;
         uintptr_t ctl = *(uintptr_t*)(car + 0x2C);
         uintptr_t drv = ctl ? *(uintptr_t*)(ctl + 8) : 0;
         const float cmd = drv ? std::clamp(*(int16_t*)(drv + 0x1E0) * kDragLateralPerSteer, -kDragMaxLateral, kDragMaxLateral) : 0.0f;
@@ -5025,7 +5058,9 @@ bool g_umaTank = false;
 uintptr_t g_collisionsTarget = 0, g_collisionsRet = 0;
 uintptr_t g_umaRigid[64];
 int g_umaRigidCount = 0;  // > 0 only inside a dynamic contact's resolve
-DWORD g_playerDynamicTouch = 0;  // GetTickCount of the player Uma's last contact with a moving body
+// world ms (g_worldMs) of the player Uma's last contact with a moving body, -1 none (was GetTickCount: real time made
+// replays differ from their recording, session 41)
+long long g_playerDynamicTouch = -1;
 
 float __fastcall UmaGetMassInverse(uintptr_t body, uintptr_t) {
     if (g_umaRigidCount > 0) {
@@ -5070,7 +5105,13 @@ void __cdecl UmaLightBefore(uintptr_t contact) {
     if (const uintptr_t pc = PlayerCar()) {
         const uintptr_t mover = *(uintptr_t*)(pc + kCarMover);
         const uintptr_t rigid = mover ? *(uintptr_t*)(mover + kMoverRigidBody) : 0;
-        if (rigid && (*(uintptr_t*)(a + 104) == rigid || *(uintptr_t*)(b2 + 104) == rigid)) g_playerDynamicTouch = GetTickCount();
+        const uintptr_t ra = *(uintptr_t*)(a + 104), rb = *(uintptr_t*)(b2 + 104);
+        // not against another Uma (Vasya session 41: an AI Uma rubbing her side cost her ~18 m/s a second while the AI
+        // Umas, who never get this check, ran on): two runners, both light, neither shoves the other
+        const uintptr_t other = ra == rigid ? rb : rb == rigid ? ra : 0;
+        bool otherUma = false;
+        for (int i = 0; i < count && !otherUma; ++i) otherUma = g_umaRigid[i] == other;
+        if (rigid && other && !otherUma) g_playerDynamicTouch = g_worldMs;
     }
 }
 
@@ -5095,11 +5136,27 @@ __declspec(naked) void Hook_Collisions() {
 }
 
 void Underground2::SetUmaTank(bool on) { g_umaTank = on; }
-bool Underground2::PlayerTouchingDynamic() { return g_playerDynamicTouch && GetTickCount() - g_playerDynamicTouch < 150; }
+bool Underground2::PlayerTouchingDynamic() { return g_playerDynamicTouch >= 0 && (long long)g_worldMs - g_playerDynamicTouch < 150; }
 
 // AI Uma (session 17): the car's AI steers (nose, turn rate kept); its forward speed is the runner's. Sideways and
 // vertical velocity kept (the tyres' grip in a turn, gravity). Only in free roam or once the race is on.
 void SweepWalls(uintptr_t car, float* v);  // below, with DrivePlayer
+void Underground2::ResetRaceSim() { g_dragLateral = 0; g_playerDynamicTouch = -1; }
+bool Underground2::ReplayRecording() {
+    const uintptr_t mgr = *(uintptr_t*)0x008650B8;
+    return mgr && !*(int*)mgr && *(int*)(mgr + 4);
+}
+uint32_t Underground2::WorldClock() { return *(uint32_t*)0x0086518C; }  // WorldTimer (re/ug2/NOTES.md, Reset blink)
+namespace { struct RaceSimBytes { float dragLateral; long long touch; DWORD worldMs; }; }
+std::vector<uint8_t> Underground2::SaveRaceSim() {
+    const RaceSimBytes r{g_dragLateral, g_playerDynamicTouch, g_worldMs};
+    return std::vector<uint8_t>((const uint8_t*)&r, (const uint8_t*)&r + sizeof r);
+}
+void Underground2::LoadRaceSim(const std::vector<uint8_t>& b) {
+    if (b.size() != sizeof(RaceSimBytes)) return;
+    RaceSimBytes r; memcpy(&r, b.data(), sizeof r);
+    g_dragLateral = r.dragLateral; g_playerDynamicTouch = r.touch; g_worldMs = r.worldMs;
+}
 bool Underground2::DriveOtherUma(uintptr_t car, float speed) {
     if (!car) return false;
     const int* race = *(const int**)kCurrentRace;
@@ -5535,7 +5592,7 @@ void CategoryStatBars(void* screen) {
         ShowStatBars(pkg, slot, slot >= 0 ? Current->FrontEndTrainingId() : 0, row);
         if (slot >= 0 && g_labelId != Current->FrontEndTrainingId()) {
             g_labelId = Current->FrontEndTrainingId();
-            ((void(__fastcall*)(void*, void*))kRefreshHeader)(screen, nullptr);
+            RefreshHeaderForced(screen);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         printf("[Uma] stat bars: fault on the training screen\n");

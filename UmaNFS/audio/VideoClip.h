@@ -1,11 +1,15 @@
 // Uma Studio per-camera video overlay (Blender's camera Background Images with a movie; docs/navyki/camera_overlays.md).
 // A video file from <game>\UmaStudio\video decoded by Windows Media Foundation (as the audio track) on a worker thread:
-// the game thread asks for a time each frame (Want), the worker seeks back / far ahead or reads forward to the frame
-// that covers it; the newest frame goes into a D3D9 texture on the game thread (Texture). Its own sound is not used.
+// the game thread asks for a time each frame (Want), the worker keeps a run of decoded frames round it: a few ahead, so
+// playing never waits for the decoder, and as many behind as fit kCacheBytes, so stepping back is ready too; outside the
+// run it seeks. The frame covering the wanted time goes into a D3D9 texture on the game thread (Texture). Its own sound
+// is not used.
 // Shared code: no game addresses.
 #pragma once
 #include <atomic>
 #include <condition_variable>
+#include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -35,8 +39,8 @@ public:
     // tests (tests/videotest): a copy of the newest decoded frame (BGRA, Width x Height) and its time; false if none
     bool CopyFrame(std::vector<unsigned>& out, float& t) {
         std::lock_guard<std::mutex> l(m_);
-        if (frame_.empty()) return false;
-        out = frame_; t = frameT_;
+        if (!frame_) return false;
+        out = *frame_; t = frameT_;
         return true;
     }
 
@@ -49,8 +53,8 @@ private:
     std::thread worker_;
     std::mutex m_;
     std::condition_variable cv_;
-    float want_ = 0; bool wantNew_ = false;
-    std::vector<unsigned> frame_;  // decoded BGRA, w_ x h_, top-down
+    float want_ = -1; bool wantNew_ = false;  // (-1: none asked yet; 0 made a first wish for frame 0 look old)
+    std::shared_ptr<std::vector<unsigned>> frame_;  // decoded BGRA, w_ x h_, top-down (shared with the worker's run)
     float frameT_ = -1; bool frameNew_ = false;
     float shownT_ = -1;
     IDirect3DTexture9* tex_ = nullptr;

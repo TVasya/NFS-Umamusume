@@ -60,6 +60,13 @@ bool Recorder::Start(IDirect3DDevice9* dev, const std::string& dir, const std::s
             MFSetAttributeSize(out, MF_MT_FRAME_SIZE, w_, h_);
             MFSetAttributeRatio(out, MF_MT_FRAME_RATE, rateN, rateD);
             MFSetAttributeRatio(out, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+            // colour (Vasya session 41: the MP4 looked washed out): untagged, Media Foundation converted with BT.601
+            // while players read 1080p as BT.709 (red FF0000 came back E80001). BT.709 limited range, tagged in the
+            // stream; checked off-game: colour patches decode back within 1-2 levels
+            out->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+            out->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+            out->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+            out->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
             hr = writer_->AddStream(out, &videoStream_);
         }
         if (SUCCEEDED(hr)) {  // our frames: BGRX top-down (a positive stride)
@@ -71,6 +78,9 @@ bool Recorder::Start(IDirect3DDevice9* dev, const std::string& dir, const std::s
             MFSetAttributeSize(in, MF_MT_FRAME_SIZE, w_, h_);
             MFSetAttributeRatio(in, MF_MT_FRAME_RATE, rateN, rateD);
             MFSetAttributeRatio(in, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+            in->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);  // the back buffer: full-range sRGB
+            in->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+            in->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_sRGB);
             hr = writer_->SetInputMediaType(videoStream_, in, nullptr);
         }
         if (out) out->Release();

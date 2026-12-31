@@ -43,6 +43,7 @@ if (-not $NoBuild) {
     & "$root\build.ps1"
     & "$root\tools\extractor\window\build.ps1"
 }
+if (Test-Path -LiteralPath "$root\dist\SHOWCASE_BUILD") { throw "dist\NFSUma.asi is a -Showcase build (video tools): run build.ps1 without -Showcase" }
 foreach ($f in "$root\dist\NFSUma.asi", "$root\_build\extractor_window\UmaExtractor.exe",
                "$cache\python-3.11.9-embed-amd64.zip") {
     if (-not (Test-Path -LiteralPath $f)) { throw "missing: $f" }

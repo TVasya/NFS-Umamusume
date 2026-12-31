@@ -32,6 +32,9 @@ References: Orbit = Blender; Fly = Unity's scene view (keys only while RMB is he
 | Camera panel: Frame size | the shot's frame as a share of the screen (the view widens round it); 1 = whole screen | Blender camera view zoom |
 | Camera panel: Passepartout | darkness outside the frame (0.5; 1 = black bars), per camera | Blender Camera > Passepartout |
 | Camera panel: Video overlay | a file from UmaStudio\video (Add new video... copies one in), Show, Opacity, Stretch / Fit / Crop | Blender camera Background Images (Front) |
+| Drag a panel's left / right / bottom edge | its size (Scene, the options panels, the pinned camera and the timeline: width; the timeline's height is its top grip); System > Reset panel places undoes it (session 41) | ours |
+| V or Numpad 0, Look through (top right) | through the camera looked through / selected last (else the first) and back; none needs to be selected (session 41) | Blender (Numpad 0) |
+| O, Overlay (top right) | that camera's video overlay on / off (session 41) | ours |
 | By time / By frame | own speed / one video frame per timeline frame | Vasya (Blender only has by frame) |
 | starts at frame, At playhead | where the video's beginning sits | Blender frame_start |
 | video slider + < > + Match to playhead | find a moment in the video alone, then pin it to the playhead | ours (Blender has only the frame field) |
@@ -80,6 +83,11 @@ Her targets with her selected ride with her (she becomes the active one). Shift 
 | Ctrl + C / Ctrl + V | copy / paste keys at the playhead (with their channels) | Blender |
 | M | add a marker at the playhead; drag moves; RMB: name, camera switch, delete | Blender |
 | RMB on a camera marker | switch the looked-through camera there | Blender (bind camera to markers) |
+| RMB on a marker > Uma switch (showcase build only, `build.ps1 -Showcase`; also Beats..., Ripple, Orbit) | the active added Uma becomes the picked Uma from this marker on (pink markers); before her first one she wears her own outfit | ours (session 41) |
+| Beats... (Video panel) | Uma switch markers on the music's beats for the active added Uma: BPM, first beat, every N beats, count, random, A to Z or game order; Remove hers | ours (session 41) |
+| Insert (Video panel) | an Uma switch marker of the active added Uma at the playhead; the other markers keep their times, the Umas after it move one marker on (the last takes the next unused Uma in game order) | ours (session 41) |
+| Ripple (Video panel; Alt flips it for one drag) | dragging a marker moves every later marker by the same amount | ours (session 41) |
+| Camera panel > Orbit | on the timeline the camera circles the active Uma from where it is, evenly, at Speed deg/s (+ counter-clockwise from above); Start here re-takes the camera's place; keys keep only the FOV | ours (session 41) |
 | Loop / end / fps fields | loop playback, range, frame rate (on Enter; keys keep their time) | Blender |
 | Only Show Selected | Summary + the selection's rows (on by default) | Blender |
 | audio row drag / Volume | move the audio's start / its loudness | ours |

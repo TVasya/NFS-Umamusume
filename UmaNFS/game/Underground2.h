@@ -59,6 +59,12 @@ public:
     void SetUmaTank(bool on) override;
     bool ReplayInput(uint8_t& inOut) override;
     bool ReplayPlaying() override;
+    int ReplayGeneration() override;
+    void ResetRaceSim() override;
+    bool ReplayRecording() override;
+    uint32_t WorldClock() override;
+    std::vector<uint8_t> SaveRaceSim() override;
+    void LoadRaceSim(const std::vector<uint8_t>& b) override;
     void SetWorldFrozen(bool on, float speed = 0) override;
     void SetInputBlocked(bool on) override;
     void SetDrawBeforeWorld(bool on) override;

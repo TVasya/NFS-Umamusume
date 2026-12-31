@@ -168,6 +168,10 @@ bool SaveSceneFile(const std::string& file, const SceneFile& s) {
         w.Open('{');
         w.Key("name"); w.Str(cm.name); w.Key("eye"); w.Nums(cm.eye, 3); w.Key("rot"); w.Nums(cm.rot, 9); w.Key("fov"); w.Num(cm.fov);
         w.Key("passepartout"); w.Num(cm.passepartout);
+        if (cm.orbit) {  // session 41
+            w.Key("orbit"); w.Num(1); w.Key("orbitSpeed"); w.Num(cm.orbitSpeed); w.Key("orbitPivot"); w.Nums(cm.orbitPivot, 3);
+            w.Key("orbitEye"); w.Nums(cm.orbitEye, 3); w.Key("orbitRot"); w.Nums(cm.orbitRot, 9);
+        }
         if (!cm.video.file.empty()) {
             const CamVideo& v = cm.video;
             w.Key("video"); w.Open('{');
@@ -210,6 +214,7 @@ bool SaveSceneFile(const std::string& file, const SceneFile& s) {
     }
     if (!s.playerKind.empty()) {
         w.Key("player"); w.Open('{'); w.Key("kind"); w.Str(s.playerKind); w.Key("name"); w.Str(s.playerName); w.Close('}');
+        if (!s.origin.empty()) { w.Key("origin"); w.Str(s.origin); }
     }
     w.Key("lights"); w.Open('[');
     for (const StudioLight& li : s.lights) {
@@ -225,7 +230,9 @@ bool SaveSceneFile(const std::string& file, const SceneFile& s) {
     w.Key("audio"); w.Str(s.timeline.audio); w.Key("audioOffset"); w.Num(s.timeline.audioOffset); w.Key("audioVolume"); w.Num(s.timeline.audioVolume);
     w.Key("markers"); w.Open('[');
     for (const Marker& mk : s.timeline.markers) {
-        w.Open('{'); w.Key("t"); w.Num(mk.t); w.Key("name"); w.Str(mk.name); w.Key("cam"); w.Num(mk.cam); w.Close('}');
+        w.Open('{'); w.Key("t"); w.Num(mk.t); w.Key("name"); w.Str(mk.name); w.Key("cam"); w.Num(mk.cam);
+        if (mk.uma >= 0) { w.Key("uma"); w.Num(mk.uma); w.Key("outfit"); w.Str(mk.outfit); }
+        w.Close('}');
     }
     w.Close(']');
     w.Close('}');
@@ -282,6 +289,10 @@ bool LoadSceneFile(const std::string& file, SceneFile& s, std::string* error) {
         ReadNums(jc["eye"], cm.eye, 3); ReadNums(jc["rot"], cm.rot, 9);
         if (Has(jc, "fov")) cm.fov = float(jc["fov"].n);
         if (Has(jc, "passepartout")) cm.passepartout = float(jc["passepartout"].n);
+        if (Has(jc, "orbit")) {
+            cm.orbit = jc["orbit"].n != 0; cm.orbitSpeed = float(jc["orbitSpeed"].n);
+            ReadNums(jc["orbitPivot"], cm.orbitPivot, 3); ReadNums(jc["orbitEye"], cm.orbitEye, 3); ReadNums(jc["orbitRot"], cm.orbitRot, 9);
+        }
         if (Has(jc, "video")) {
             const core::Json& jv = jc["video"];
             cm.video.file = jv["file"].str();
@@ -333,6 +344,7 @@ bool LoadSceneFile(const std::string& file, SceneFile& s, std::string* error) {
         }
     }
     if (Has(j, "player")) { s.playerKind = j["player"]["kind"].str(); s.playerName = j["player"]["name"].str(); }
+    if (Has(j, "origin")) s.origin = j["origin"].str();
     for (const core::Json& jl : j["lights"].a) {
         StudioLight li;
         li.name = jl["name"].str(); li.kind = int(jl["kind"].n);
@@ -351,6 +363,7 @@ bool LoadSceneFile(const std::string& file, SceneFile& s, std::string* error) {
         if (Has(jt, "audioVolume")) s.timeline.audioVolume = float(jt["audioVolume"].n);
         for (const core::Json& jm : jt["markers"].a) {
             Marker mk; mk.t = float(jm["t"].n); mk.name = jm["name"].str(); mk.cam = int(jm["cam"].n);
+            if (jm["uma"].type == core::Json::Number) { mk.uma = int(jm["uma"].n); mk.outfit = jm["outfit"].str(); }
             s.timeline.markers.push_back(mk);
         }
     }

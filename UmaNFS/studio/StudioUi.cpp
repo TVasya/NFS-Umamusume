@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <utility>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -67,6 +68,9 @@ ImGuiKey KeyOf(WPARAM vk) {
     case 'G': return ImGuiKey_G;
     case 'I': return ImGuiKey_I;
     case 'M': return ImGuiKey_M;
+    case 'O': return ImGuiKey_O;
+    case VK_NUMPAD0: return ImGuiKey_Keypad0;  // (was missing: Numpad 0 never looked through a camera)
+    case VK_OEM_PERIOD: return ImGuiKey_Period;
     case VK_SPACE: return ImGuiKey_Space;
     default: return ImGuiKey_None;
     }
@@ -491,7 +495,7 @@ void Ui::KinematicsPanel(PoseSettings& pose, const PanelData& data, PanelActions
         if (g < kFkGroups && MenuButton(groups[g].name, fk->groupOn[g], 0)) fk->groupOn[g] = !fk->groupOn[g];
     }
     // our addition: the bones of the groups that are on (fingers are small to click)
-    if (ImGui::BeginListBox("##bones", ImVec2(-1, 6 * ImGui::GetTextLineHeightWithSpacing()))) {
+    if (ImGui::BeginListBox("##bones", ImVec2(-1, ListHeight(6)))) {
         for (int g = 0; g < int(groups.size()) && g < kFkGroups; ++g) {
             if (!fk->groupOn[g]) continue;
             for (const char* b : groups[g].bones) {
@@ -618,7 +622,7 @@ void Ui::PosePanel(const PanelData& data, PanelActions& act) {
     ImGui::SameLine();
     if (ImGui::Button("Save", ImVec2(-1, 0)) && poseName_[0]) act.savePose = std::string(poseName_) + ".umapose";
     ImGui::TextDisabled("saves what she shows now (clip or FK)");
-    if (data.poseFiles && ImGui::BeginListBox("##poses", ImVec2(-1, 8 * ImGui::GetTextLineHeightWithSpacing()))) {
+    if (data.poseFiles && ImGui::BeginListBox("##poses", ImVec2(-1, ListHeight(8)))) {
         for (const std::string& f : *data.poseFiles)
             if (ImGui::Selectable(f.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(0))
                 act.loadPose = f;
@@ -943,7 +947,7 @@ void Ui::FacePanel(PoseSettings& pose, const PanelData& data) {
     const float h = ImGui::GetFrameHeight();
     ImGui::TextColored(lime, "Face");
     const int nf = data.faces ? int(data.faces->size()) : 0;
-    auto nameOf = [&](int i) { return i < 0 || i >= nf ? std::string("(the game's)") : (*data.faces)[i].name; };
+    auto nameOf = [&](int i) { return i < 0 || i >= nf ? std::string("Neutral") : (*data.faces)[i].name; };
     auto combo = [&](const char* id, int& v) {
         bool hit = false;
         const ImU32 st = FieldState(&v, sizeof v);  // a keyed part: the picker in Blender's colour
@@ -951,7 +955,7 @@ void Ui::FacePanel(PoseSettings& pose, const PanelData& data) {
         const bool open = ImGui::BeginCombo(id, nameOf(v).c_str(), ImGuiComboFlags_HeightLarge);
         if (st) ImGui::PopStyleColor();
         if (open) {
-            if (ImGui::Selectable("(the game's)", v < 0)) { v = -1; hit = true; }
+            if (ImGui::Selectable("Neutral", v < 0)) { v = -1; hit = true; }
             for (int i = 0; i < nf; ++i)
                 if (ImGui::Selectable(((*data.faces)[i].name + "##" + std::to_string(i)).c_str(), v == i)) { v = i; hit = true; }
             ImGui::EndCombo();
@@ -964,7 +968,7 @@ void Ui::FacePanel(PoseSettings& pose, const PanelData& data) {
     ImGui::SetNextItemWidth(-1);
     if (all == -2) {  // the parts differ
         if (ImGui::BeginCombo("##all", "(mixed)", ImGuiComboFlags_HeightLarge)) {
-            if (ImGui::Selectable("(the game's)", false)) for (int& f : pose.partFace) f = -1;
+            if (ImGui::Selectable("Neutral", false)) for (int& f : pose.partFace) f = -1;
             for (int i = 0; i < nf; ++i)
                 if (ImGui::Selectable(((*data.faces)[i].name + "##a" + std::to_string(i)).c_str(), false)) for (int& f : pose.partFace) f = i;
             ImGui::EndCombo();
@@ -1318,8 +1322,9 @@ void Ui::SceneTree(PoseSettings& pose, const PanelData& data, float top) {
     ImGuiIO& io = ImGui::GetIO();
     const float m = 16, h = ImGui::GetFrameHeight(), w = h * 11;
     PanelPos("##scene", ImVec2(io.DisplaySize.x - m, top), ImVec2(1, 0));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(w, h * 8), ImVec2(w, io.DisplaySize.y * 0.55f));  // room to click empty
+    PanelLimits("##scene", w, h * 8, w, io.DisplaySize.y * 0.55f);  // room to click empty
     ImGui::Begin("##scene", nullptr, kPanelFlags);
+    PanelEdges("##scene", true);
     struct InTree { bool& f; InTree(bool& x) : f(x) { f = true; } ~InTree() { f = false; } } inTree(inTree_);
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kLime), "Scene");
     const ImVec4 lime = ImGui::ColorConvertU32ToFloat4(kLime);
@@ -2623,10 +2628,72 @@ void Ui::SavePanels() {
     for (const std::string& n : movedPanels_)
         if (const ImGuiWindow* w = ImGui::FindWindowByName(n.c_str())) fprintf(f, "%.0f %.0f %s\n", w->Pos.x, w->Pos.y, n.c_str());
     if (timelineH_ > 0) fprintf(f, "0 %.0f #timeline\n", timelineH_);
+    for (const auto& [n, wh] : panelSize_) fprintf(f, "%.0f %.0f #size:%s\n", wh.first, wh.second, n.c_str());
     fprintf(f, "%d %d #pivot\n", pivot_, onlyLocations_ ? 1 : 0);
     fprintf(f, "%d 0 #movectl\n", showMoveCtl ? 1 : 0);
     for (const auto& [n, xy] : savedPanels_) fprintf(f, "%.0f %.0f %s\n", xy.first, xy.second, n.c_str());  // not opened yet this run
     fclose(f);
+}
+// Panels sized by their edges (Vasya session 41). They size themselves (AlwaysAutoResize: ImGui's own edge dragging is
+// off then), so a dragged size is given as equal limits; 0 on an axis = not dragged, the layout's own limits
+void Ui::PanelLimits(const char* win, float w0, float h0, float w1, float h1) {
+    const auto it = panelSize_.find(win);
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    if (it != panelSize_.end()) {
+        if (it->second.first > 0) w0 = w1 = std::min(it->second.first, ds.x);
+        if (it->second.second > 0) h0 = h1 = std::min(it->second.second, ds.y);
+    }
+    ImGui::SetNextWindowSizeConstraints(ImVec2(w0, h0), ImVec2(w1, h1));
+}
+// right after Begin: a drag of the left / right / bottom edge (both at a bottom corner). tall = false: the height is its
+// content's (or its own: the timeline), only the width is dragged
+void Ui::PanelEdges(const char* win, bool tall) {
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    const ImGuiIO& io = ImGui::GetIO();
+    const float h = ImGui::GetFrameHeight(), band = 6;
+    const ImVec2 a = w->Pos, b(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y), mp = io.MousePos;
+    const ImGuiID id = w->GetID("##edge");
+    if (edge_.win != win) {
+        const bool over = g.HoveredWindow && g.HoveredWindow->RootWindow == w->RootWindow && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+        const bool r = over && mp.x >= b.x - band, l = over && mp.x < a.x + band, d = tall && over && mp.y >= b.y - band;
+        if (!edge_.win.empty() || !(r || l || d) || io.MouseDown[0] && !ImGui::IsMouseClicked(0)) return;
+        if (ImGui::IsMouseClicked(0)) {
+            edge_ = {win, l, r, d, mp.x, mp.y, w->Size.x, w->Size.y, a.x};
+            movedPanels_.insert(win);  // it keeps this place from now on, or the layout would pull the other edge along
+        } else {
+            const ImU32 c = (kLime & 0x00FFFFFF) | 0xB0000000;
+            ImDrawList* dl = ImGui::GetForegroundDrawList();
+            if (r) dl->AddLine(ImVec2(b.x - 1, a.y + 4), ImVec2(b.x - 1, b.y - 4), c, 3);
+            if (l) dl->AddLine(ImVec2(a.x + 1, a.y + 4), ImVec2(a.x + 1, b.y - 4), c, 3);
+            if (d) dl->AddLine(ImVec2(a.x + 4, b.y - 1), ImVec2(b.x - 4, b.y - 1), c, 3);
+            return;
+        }
+    }
+    if (!io.MouseDown[0]) {
+        if (g.ActiveId == id) ImGui::ClearActiveID();
+        edge_ = PanelEdge();
+        SavePanels();
+        return;
+    }
+    ImGui::SetActiveID(id, w);  // the press is the edge's: nothing in the panel takes it, and the panel does not move
+    ImGui::KeepAliveID(id);
+    auto& sz = panelSize_[win];
+    const float minW = edge_.win == "##timeline" ? std::max(h * 12, timelineMinW_) : h * (tall ? 7.0f : 12.0f);
+    if (edge_.l || edge_.r) sz.first = std::max(minW, std::min(io.DisplaySize.x, edge_.w + (mp.x - edge_.x) * (edge_.r ? 1 : -1)));
+    if (edge_.l) ImGui::SetWindowPos(ImVec2(edge_.px + edge_.w - sz.first, w->Pos.y));
+    if (edge_.d) sz.second = std::max(h * 4, std::min(io.DisplaySize.y - w->Pos.y, edge_.h + mp.y - edge_.y));
+}
+// a list in the options panel: n lines, more when the panel was dragged taller than its content
+float Ui::ListHeight(int n) {
+    const auto it = panelSize_.find("##panel");
+    if (it == panelSize_.end() || it->second.second <= 0) listExtra_ = 0;
+    else {
+        const ImGuiWindow* w = ImGui::GetCurrentWindow();
+        const float room = w->Size.y - ImGui::GetStyle().WindowPadding.y * 2 - w->ContentSize.y;  // (last frame's content)
+        if (std::fabs(room) > 1.5f) listExtra_ = std::max(0.0f, std::floor(listExtra_ + room));
+    }
+    return n * ImGui::GetTextLineHeightWithSpacing() + listExtra_;
 }
 // the height left below the next window's top (last frame's place): taller content scrolls
 float Ui::PanelMaxH() const {
@@ -2637,16 +2704,39 @@ float Ui::PanelMaxH() const {
     return std::max(ImGui::GetFrameHeight() * 8, ImGui::GetIO().DisplaySize.y - top - 16 - bottomInset_);
 }
 
-void Ui::OrientationBar() {
+// the camera V / Numpad 0 / O and the top-right buttons act on: looked through, else selected, else the one before, else
+// the first; -1 none
+int Ui::HotCam(const PanelData& data) {
+    const int n = data.cams ? int(data.cams->size()) : 0;
+    if (data.lookCam >= 0) lastCam_ = data.lookCam;
+    else if (selKind_ == SelPoint && selPoint_ >= kCamPoint && selPoint_ < kCamPoint + n) lastCam_ = selPoint_ - kCamPoint;
+    if (lastCam_ >= n) lastCam_ = n - 1;
+    if (lastCam_ < 0 && n) lastCam_ = 0;
+    return lastCam_;
+}
+void Ui::OrientationBar(const PanelData& data, PanelActions& act) {
     ImGuiIO& io = ImGui::GetIO();
     const float h = ImGui::GetFrameHeight();
     // fixed at the top-right, above the scene tree: it no longer moves with the panel widths (Vasya)
     PanelPos("##orient", ImVec2(io.DisplaySize.x - 16, 16), ImVec2(1, 0));
     ImGui::Begin("##orient", nullptr, kPanelFlags | ImGuiWindowFlags_AlwaysAutoResize);
+    const int hc = HotCam(data);  // through the camera and its overlay, whatever is selected (Vasya session 41)
+    if (hc >= 0) {
+        if (MenuButton("Look through", data.lookCam >= 0, h * 6)) act.lookCam = data.lookCam >= 0 ? -1 : hc;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("V or Numpad 0: through %s and back", (*data.cams)[hc].name.c_str());
+        CamVideo& v = (*data.cams)[hc].video;
+        ImGui::SameLine();
+        if (MenuButton("Overlay", v.on && !v.file.empty(), h * 4.2f, !v.file.empty())) v.on = !v.on;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(v.file.empty() ? "%s has no video overlay (Camera panel)" : "O: %s's video overlay on / off", (*data.cams)[hc].name.c_str());
+        ImGui::SameLine(0, h);
+    }
+    ImGui::BeginGroup();
     if (MenuButton("Global", !localAxes_, h * 4)) localAxes_ = false;
     ImGui::SameLine();
     if (MenuButton("Local", localAxes_, h * 4)) localAxes_ = true;
-    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows))
+    ImGui::EndGroup();
+    if (ImGui::IsItemHovered())
         ImGui::SetTooltip("gizmo axes: the world's or the selection's own (her, a hand / foot / hips target, an FK bone)");
     ImGui::End();
 }
@@ -2770,8 +2860,9 @@ void Ui::PinnedPreview(const PanelData& data) {
     const int pin = pinCam;  // Unpin below sets pinCam to -1 (Vasya's crash: it was an index after that)
     const RenderCam& cm = (*data.cams)[pin];
     PanelPos("##campin", ImVec2(io.DisplaySize.x * 0.5f, 16), ImVec2(0.5f, 0));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0), ImVec2(w, FLT_MAX));
+    PanelLimits("##campin", w, 0, w, FLT_MAX);
     ImGui::Begin("##campin", nullptr, kPanelFlags);
+    PanelEdges("##campin", false);  // (its height follows the picture)
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kLime), "%s", cm.name.c_str());
     ImGui::SameLine(ImGui::GetContentRegionMax().x - h * 3.2f);
     if (ImGui::Button("Unpin", ImVec2(h * 3.2f, 0))) pinCam = -1;
@@ -2880,8 +2971,14 @@ void Ui::RenderCams(const PanelData& data, PanelActions& act) {
         SelectPoint(kCamPoint + hot); eatClick_ = true;
     }
     RenderCam* cam = SelectedCam();
-    if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Keypad0, false))
-        act.lookCam = data.lookCam >= 0 ? -1 : cam ? selPoint_ - kCamPoint : -2;
+    // Numpad 0 / V: through a camera and back; with none selected the one used last, else the first (Vasya session 41).
+    // O: that camera's video overlay on / off
+    const int hc = HotCam(data);
+    if (!io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && hc >= 0) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Keypad0, false) || ImGui::IsKeyPressed(ImGuiKey_V, false)) act.lookCam = data.lookCam >= 0 ? -1 : hc;
+        CamVideo& v = (*cams_)[hc].video;
+        if (ImGui::IsKeyPressed(ImGuiKey_O, false) && !v.file.empty()) v.on = !v.on;
+    }
     if (!cam) { lastCamSel_ = -1; return; }
     lastCamSel_ = selPoint_;  // its panel shows in the inspector on the right
 }
@@ -2915,18 +3012,60 @@ void Ui::CamPanel(const PanelData& data, PanelActions& act) {
     if (roll != before) { float y, p; CamYawPitch(*cam, y, p); CamSet(*cam, y, p, roll); }
     const bool looking = data.lookCam == idx;
     if (MenuButton("Look through", looking, h * 8)) act.lookCam = looking ? -1 : idx;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Numpad 0; moving the view moves this camera (Blender's camera to view)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Numpad 0 or V, also with no camera selected; moving the view moves this camera (Blender's camera to view)");
     ImGui::SameLine();
     if (ImGui::Button("Delete", ImVec2(h * 6, 0))) { act.deleteCam = idx; ClearSelection(); }
     if (ImGui::Button("Take picture", ImVec2(h * 8, 0))) act.camShot = idx;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("a PNG of what this camera sees (its own FOV, no passepartout) into <game>\\Screenshots");
-    ImGui::TextDisabled("G moves, R turns, Numpad 0 looks through");
+    ImGui::TextDisabled("G moves, R turns, V looks through, O overlay");
     if (looking) {  // Blender's camera view: the frame inside the view, the passepartout round it
         static const float defFrame = 0.8f, defPp = 0.5f;
         Ug2Slider("Frame size", &frameSize, 0.4f, 1, "%.2f", 0.01f, &defFrame);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("the shot's share of the screen while looking through (1 = whole screen); renders use the camera alone");
         Ug2Slider("Passepartout", &cam->passepartout, 0, 1, "%.2f", 0.05f, &defPp);
     }
+#ifdef NFSUMA_SHOWCASE
+    {   // Orbit (session 41, the beat-swap shot): circles the active Uma on the timeline, evenly
+        ImGui::Separator();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kLime), "Orbit");
+        const bool umaOk = data.haveRoot && data.activeUma >= 0 && data.activeUma < int(data.sceneUmas.size()) && !data.sceneUmas[data.activeUma].absent;
+        const float t = data.timeline ? data.timeline->time : 0;
+        // the camera as it is now becomes the orbit, round the active Uma; its time-0 place is the present one
+        // turned back by speed x playhead, so the camera does not jump
+        auto start = [&](bool newPivot) {
+            if (newPivot) memcpy(cam->orbitPivot, data.rootPos, sizeof cam->orbitPivot);
+            const float ang = -cam->orbitSpeed * t * 0.0174533f, ca = std::cos(ang), sa = std::sin(ang);
+            auto turn = [&](const float* in, float* out) { out[0] = in[0] * ca - in[1] * sa; out[1] = in[0] * sa + in[1] * ca; out[2] = in[2]; };
+            const float d[3] = {cam->eye[0] - cam->orbitPivot[0], cam->eye[1] - cam->orbitPivot[1], cam->eye[2] - cam->orbitPivot[2]};
+            float r[3];
+            turn(d, r);
+            for (int k = 0; k < 3; ++k) cam->orbitEye[k] = cam->orbitPivot[k] + r[k];
+            for (int row = 0; row < 3; ++row) turn(cam->rot + row * 3, cam->orbitRot + row * 3);
+        };
+        if (MenuButton("Orbit", cam->orbit, h * 5, cam->orbit || umaOk)) {
+            if (!cam->orbit) start(true);
+            cam->orbit = !cam->orbit;
+            act.keysEdited = true;
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(umaOk || cam->orbit ? "on the timeline (Animation mode) the camera circles the active Uma from where it is, at this speed; its keys keep only the FOV"
+                                                   : "pick an Uma first: the camera circles her");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!cam->orbit || !umaOk);
+        if (ImGui::Button("Start here", ImVec2(h * 6, 0))) { start(true); act.keysEdited = true; }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("the orbit starts again from where the camera is now (move it with G / R first), round the active Uma");
+        static const float def20 = 20;
+        const float sp = cam->orbitSpeed;
+        Ug2Slider("Speed", &cam->orbitSpeed, -120, 120, "%.0f deg/s", 1, &def20);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("degrees per second; + counter-clockwise seen from above, - clockwise");
+        if (cam->orbitSpeed != sp) {  // the shot at the playhead stays where it is (same pivot, new time-0 place)
+            if (cam->orbit) start(false);
+            act.keysEdited = true;
+        }
+    }
+#endif  // NFSUMA_SHOWCASE
     VideoPanel(data, act, *cam, idx);
 }
 
@@ -3557,10 +3696,12 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
         }
         rowsV.swap(keep);
     }
-    {   // polish: the timeline's height (its top edge dragged) shows this many rows; the wheel over the names scrolls
+    const int allRows = int(rowsV.size());  // before the scrolling cut (the scrollbar)
+    {   // polish: the timeline's height (its top edge dragged) shows this many rows; the wheel over the names and the
+        // scrollbar scroll. Not dragged: its rows, up to about a third of the screen
         const float rowH0 = ImGui::GetFrameHeight() * 0.95f;
-        const int all = int(rowsV.size());
-        const int fit = timelineH_ > 0 ? std::max(1, int(timelineH_ / rowH0)) : all;
+        const int all = allRows;
+        const int fit = std::max(1, int((timelineH_ > 0 ? timelineH_ : std::max(rowH0 * 3, io.DisplaySize.y * 0.33f)) / rowH0));
         rowScroll_ = std::max(0, std::min(rowScroll_, all - fit));
         if (fit < all) {
             // rows scrolled away keep no picked keys (as hidden rows) - but only keys no shown row holds: an Uma's
@@ -3684,8 +3825,9 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
 
     const float w = io.DisplaySize.x - 2 * m;
     PanelPos("##timeline", ImVec2(m, io.DisplaySize.y - m), ImVec2(0, 1));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0), ImVec2(w, io.DisplaySize.y * 0.8f));
+    PanelLimits("##timeline", w, 0, w, io.DisplaySize.y * 0.8f);
     ImGui::Begin("##timeline", nullptr, kPanelFlags);
+    PanelEdges("##timeline", false);  // (its height: the grip on top)
     {   // polish: a grip along the top (an item, so pressing it never moves the window): drag for more / fewer rows
         const ImVec2 g0 = ImGui::GetCursorScreenPos();
         const float gw = ImGui::GetContentRegionAvail().x, gh = h * 0.35f;
@@ -3774,9 +3916,123 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
     }
     ImGui::SameLine();
     if (ImGui::Button("Marker (M)", ImVec2(h * 4.4f, 0))) addMarker();
+#ifdef NFSUMA_SHOWCASE  // session 41: tools for the showcase video, not in the public build
+    // their own small movable panel (Vasya: in the timeline header they overlapped the right-aligned buttons)
+    PanelPos("##showcase", ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.55f), ImVec2(0.5f, 1));
+    ImGui::Begin("##showcase", nullptr, kPanelFlags);
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kLime), "Video");
+    ImGui::SameLine();
+    if (MenuButton("Ripple", ripple_, h * 3.2f)) ripple_ = !ripple_;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("on: dragging a marker moves every later marker by the same amount (Alt flips it for one drag)");
+    ImGui::SameLine();
+    // session 41, the beat-swap shot: Uma switch markers on the music's beats for the active added Uma
+    const bool umaAdded = data.activeUma > 0 && data.activeUma < int(data.sceneUmas.size());
+    const int umaId = umaAdded ? data.sceneUmas[data.activeUma].id : -1;
+    // Insert (Vasya): a switch marker at the playhead between hers, the times of the others kept; the Uma order goes
+    // on through it: the new one takes the next marker's Uma, each later one the Uma after it, the last a new one
+    // (the next in the game's order not used yet by her markers)
+    ImGui::BeginDisabled(!umaAdded || data.switchList.empty());
+    if (ImGui::Button("Insert", ImVec2(h * 3.0f, 0))) {
+        std::vector<int> mine;  // her switch markers by time
+        for (int i = 0; i < int(tl->markers.size()); ++i) if (tl->markers[i].uma == umaId && !tl->markers[i].outfit.empty()) mine.push_back(i);
+        std::sort(mine.begin(), mine.end(), [&](int a, int b) { return tl->markers[a].t < tl->markers[b].t; });
+        const float t0 = tl->Snap(tl->time);
+        bool taken = false;
+        for (int i : mine) taken |= tl->Frame(tl->markers[i].t) == tl->Frame(t0);
+        if (!taken) {
+            auto at = [&](const std::string& f) { for (size_t k = 0; k < data.switchList.size(); ++k) if (data.switchList[k].second == f) return int(k); return -1; };
+            auto used = [&](const std::string& f) { for (int i : mine) if (tl->markers[i].outfit == f) return true; return false; };
+            // the Uma after her last marker's, in the game's order, not used yet (else simply the next one)
+            const int last = mine.empty() ? -1 : at(tl->markers[mine.back()].outfit);
+            int next = -1;
+            for (size_t s = 1; s <= data.switchList.size() && next < 0; ++s) {
+                const int k = int((last + s) % data.switchList.size());
+                if (!used(data.switchList[k].second)) next = k;
+            }
+            if (next < 0) next = int((last + 1) % data.switchList.size());
+            size_t k0 = 0;
+            while (k0 < mine.size() && tl->markers[mine[k0]].t < t0) ++k0;
+            Marker mk; mk.t = t0; mk.uma = umaId;
+            if (k0 == mine.size()) { mk.outfit = data.switchList[next].second; mk.name = data.switchList[next].first; }
+            else {
+                mk.outfit = tl->markers[mine[k0]].outfit; mk.name = tl->markers[mine[k0]].name;
+                for (size_t j = k0; j + 1 < mine.size(); ++j) {  // each later one: the Uma of the one after it
+                    tl->markers[mine[j]].outfit = tl->markers[mine[j + 1]].outfit;
+                    tl->markers[mine[j]].name = tl->markers[mine[j + 1]].name;
+                }
+                tl->markers[mine.back()].outfit = data.switchList[next].second;
+                tl->markers[mine.back()].name = data.switchList[next].first;
+            }
+            tl->markers.push_back(mk);
+            selMarker_ = int(tl->markers.size()) - 1;
+            act.keysEdited = true;
+        }
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(umaAdded ? "an Uma switch marker at the playhead; the others keep their times, the Umas after it move one marker on"
+                                   : "pick an added Uma first: the switch markers are hers");
+    ImGui::SameLine();
+    if (ImGui::Button("Beats...", ImVec2(h * 3.6f, 0))) ImGui::OpenPopup("##beats");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Uma switch markers on the music's beats: the active added Uma becomes another Uma on each one");
+    if (ImGui::BeginPopup("##beats")) {
+        static float bpm = 129.2f, first = 0;
+        static int every = 1, count = 16;
+        static int order = 0;  // 0 random, 1 A to Z, 2 the game's (car select)
+        if (ImGui::IsWindowAppearing()) first = tl->time;
+        if (!umaAdded) ImGui::TextColored(ImVec4(1, 0.6f, 0.4f, 1), "Pick an added Uma first (Add > Uma): she is the one who switches.");
+        else ImGui::TextDisabled("switches %s", data.sceneUmas[data.activeUma].name.c_str());
+        ImGui::SetNextItemWidth(h * 6); ImGui::InputFloat("BPM", &bpm, 0.1f, 1, "%.2f");
+        ImGui::SetNextItemWidth(h * 6); ImGui::InputFloat("First beat (s)", &first, 1.0f / tl->fps, 0.1f, "%.3f");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Playhead")) first = tl->time;
+        ImGui::SetNextItemWidth(h * 6); ImGui::InputInt("Every N beats", &every);
+        ImGui::SetNextItemWidth(h * 6); ImGui::InputInt("Markers", &count);
+        bpm = std::max(1.0f, std::min(400.0f, bpm)); first = std::max(0.0f, first);
+        every = std::max(1, std::min(64, every)); count = std::max(1, std::min(500, count));
+        if (ImGui::RadioButton("Random order", order == 0)) order = 0;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("A to Z", order == 1)) order = 1;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Game order", order == 2)) order = 2;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("the order the Umas are added to the game in (slots.json), which the car select should follow");
+        const float step = 60.0f / bpm * every;
+        ImGui::TextDisabled("%d markers, %.3f s apart, %.2f s .. %.2f s", count, step, first, first + step * (count - 1));
+        ImGui::BeginDisabled(!umaAdded || data.switchList.empty());
+        if (ImGui::Button("Add markers", ImVec2(h * 6, 0))) {
+            std::vector<std::pair<std::string, std::string>> list = data.switchList;
+            if (order == 0) { static std::mt19937 rng(std::random_device{}()); std::shuffle(list.begin(), list.end(), rng); }
+            else if (order == 1) std::stable_sort(list.begin(), list.end());
+            for (int i = 0; i < count; ++i) {
+                Marker mk;
+                mk.t = tl->Snap(first + step * i);
+                mk.uma = umaId;
+                mk.outfit = list[i % list.size()].second;
+                mk.name = list[i % list.size()].first;
+                tl->markers.push_back(mk);
+            }
+            if (first + step * (count - 1) > tl->end) tl->end = tl->Snap(first + step * count);
+            act.keysEdited = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Remove hers", ImVec2(h * 6, 0))) {
+            tl->markers.erase(std::remove_if(tl->markers.begin(), tl->markers.end(), [&](const Marker& m) { return m.uma == umaId; }), tl->markers.end());
+            selMarker_ = -1;
+            act.keysEdited = true;
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("delete every Uma switch marker of this Uma");
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+    ImGui::End();  // ##showcase
+#endif  // NFSUMA_SHOWCASE
     // the extras, right-aligned
     const float extrasW = h * 3.6f + h * 4.0f + h * 4.4f + h * 4.4f + h * 1.3f + ImGui::GetStyle().ItemSpacing.x * 4;
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + h, ImGui::GetWindowContentRegionMax().x - extrasW));
+    // a narrow timeline: on a second line (they lay over the first group); never narrower than the first group
+    const float leftEnd = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+    timelineMinW_ = leftEnd + ImGui::GetStyle().WindowPadding.x;
+    if (leftEnd + h + extrasW <= ImGui::GetWindowContentRegionMax().x) ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - extrasW);
     if (MenuButton("All rows", !onlySelected_, h * 3.6f)) { onlySelected_ = !onlySelected_; anchorRow_ = -1; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("off: Summary + the selected one's row (Blender's Only Show Selected)");
     ImGui::SameLine();
@@ -3817,8 +4073,10 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
     ImGui::SameLine();
     {   // Render: frame 0 .. end through what the view shows (camera switches included), no UI, to UmaStudio\renders
         char lbl[48];
-        if (data.rendering) sprintf_s(lbl, "%s##render", data.renderStatus.c_str());
-        else sprintf_s(lbl, "Render##render");
+        // "###": the ID is "render" alone; with "##" the changing frame counter was part of it, a new button every
+        // frame, so a click on it while rendering never registered (Stop did nothing, Vasya session 41)
+        if (data.rendering) sprintf_s(lbl, "%s###render", data.renderStatus.c_str());
+        else sprintf_s(lbl, "Render###render");
         if (MenuButton(lbl, data.rendering, h * 4.4f)) {
             if (data.rendering) act.renderCancel = true;
             else ImGui::OpenPopup("##renderpop");
@@ -3848,7 +4106,7 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Space  play / pause\nLeft / Right  a frame,  Shift+Left  to the start\nI  key the selection,  M  marker\n"
                           "click a key: pick,  Shift: add,  Ctrl: the range\ndrag keys: move,  Delete / X: remove,  Ctrl+C / Ctrl+V\n"
-                          "right click a key / marker: its menu\nwheel: zoom,  Ctrl+wheel / middle drag: pan,  Home: all");
+                          "right click a key / marker: its menu\nwheel: zoom,  over the names: scroll the rows\nCtrl+wheel / middle drag: pan,  Home: all");
 
     // the sheet
     const float labelW = h * 7, rulerH = h * 0.9f, markH = h * 0.9f, rowH = h * 0.95f;
@@ -3872,8 +4130,8 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
         if (viewLen_ <= 0) { viewLen_ = all; viewStart_ = 0; }
         const bool over = hov || (ImGui::IsWindowHovered() && io.MousePos.y >= o.y);
         const float tAt = viewStart_ + (io.MousePos.x - x0) / std::max(1.0f, x1 - x0) * viewLen_;
-        if (over && io.MouseWheel != 0 && io.MousePos.x < x0 - h * 0.5f && io.MousePos.y >= o.y + rulerH + markH) {
-            rowScroll_ -= int(io.MouseWheel);  // over the row names: scroll the rows
+        if (over && io.MouseWheel != 0 && (io.MousePos.x < x0 - h * 0.5f || (allRows > rows && io.MousePos.x > x1)) && io.MousePos.y >= o.y + rulerH + markH) {
+            rowScroll_ -= int(io.MouseWheel);  // over the row names or the scrollbar: scroll the rows
         } else if (over && io.MouseWheel != 0) {
             if (io.KeyCtrl) viewStart_ -= io.MouseWheel * viewLen_ * 0.1f;  // Ctrl+wheel: pan
             else {  // wheel: zoom around the frame under the mouse
@@ -3919,7 +4177,7 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
         const float x = fx(mk.t);
         if (!shown(x)) continue;
         const bool sel = i == selMarker_;
-        const ImU32 col = sel ? kLime : mk.cam >= 0 ? IM_COL32(120, 200, 255, 255) : IM_COL32(235, 235, 235, 255);
+        const ImU32 col = sel ? kLime : mk.cam >= 0 ? IM_COL32(120, 200, 255, 255) : mk.uma >= 0 ? IM_COL32(255, 150, 210, 255) : IM_COL32(235, 235, 235, 255);
         dl->AddTriangleFilled(ImVec2(x - h * 0.3f, yMark + 2), ImVec2(x + h * 0.3f, yMark + 2), ImVec2(x, yMark + markH * 0.6f), col);
         dl->AddLine(ImVec2(x, yMark + markH * 0.6f), ImVec2(x, yEnd), (col & 0x00FFFFFF) | 0x50000000);
         std::string label = mk.name;
@@ -4012,6 +4270,16 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
             if (std::fabs(mp.x - x) <= rad + 3 && std::fabs(mp.y - cy) <= rad + 3) { hotU = u; hotK = k; }
         }
     }
+    // the rows' scrollbar, in the right margin (Vasya session 41: only the wheel over the names scrolled, nothing showed it)
+    const float barW = h * 0.34f, barX = o.x + sheetW - barW, barH = rowH * rows;
+    const bool bar = allRows > rows;
+    const float knobH = bar ? std::max(h * 0.8f, barH * rows / allRows) : 0;
+    const float knobY = bar ? yRows + (barH - knobH) * rowScroll_ / (allRows - rows) : 0;
+    const bool overBar = bar && mp.x >= barX - 3 && mp.y >= yRows && mp.y < yRows + barH;
+    if (bar) {
+        dl->AddRectFilled(ImVec2(barX, yRows), ImVec2(barX + barW, yRows + barH), IM_COL32(255, 255, 255, 22), barW * 0.5f);
+        dl->AddRectFilled(ImVec2(barX, knobY), ImVec2(barX + barW, knobY + knobH), keyDrag_ == 7 || (hov && overBar) ? kLime : IM_COL32(200, 200, 200, 150), barW * 0.5f);
+    }
     // the playhead
     {
         const float x = fx(tl->playing ? std::floor(tl->time * tl->fps + 1e-4f) / tl->fps : tl->time);
@@ -4024,16 +4292,26 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
         }
     }
 
-    // mouse: 1 pressed on a key, 2 moving keys, 3 scrubbing, 4 moving a marker
+    // mouse: 1 pressed on a key, 2 moving keys, 3 scrubbing, 4 moving a marker, 5 the audio, 6 the video, 7 the scrollbar
     if (hov && ImGui::IsMouseClicked(0)) {
-        if (mp.y < yMark) { deselectKeys(); selMarker_ = -1; keyDrag_ = 3; tl->playing = false; }
+        if (overBar) {  // beside the knob: it comes to the mouse
+            keyDrag_ = 7; barGrab_ = mp.y >= knobY && mp.y < knobY + knobH ? mp.y - knobY : knobH * 0.5f;
+        } else if (mp.y < yMark) { deselectKeys(); selMarker_ = -1; keyDrag_ = 3; tl->playing = false; }
         else if (mp.y >= yAudio && mp.y < yVideo && mp.x >= x0 - h * 0.5f) { keyDrag_ = 5; dragT0_ = tl->audioOffset; dragLast_ = xt(mp.x); }  // move the audio
         else if (vcam >= 0 && mp.y >= yVideo && mp.y < yRows && mp.x >= x0 - h * 0.5f) { keyDrag_ = 6; videoDragCam_ = vcam; dragT0_ = (*data.cams)[vcam].video.start; dragLast_ = xt(mp.x); }  // move the video
         else if (mp.y >= ySum && mp.y < yRows) { deselectKeys(); selMarker_ = -1; keyDrag_ = 3; tl->playing = false; }
         else if (mp.y < ySum) {
             selMarker_ = hotMarker;
             if (hotMarker >= 0) deselectKeys();
-            if (hotMarker >= 0) { keyDrag_ = 4; dragT0_ = tl->markers[hotMarker].t; dragLast_ = xt(mp.x); }
+            if (hotMarker >= 0) {
+                keyDrag_ = 4; dragT0_ = tl->markers[hotMarker].t; dragLast_ = xt(mp.x);
+                rippleFrom_.clear();
+#ifdef NFSUMA_SHOWCASE
+                if (ripple_ != io.KeyAlt)  // Ripple on (Alt flips it for this drag): the later markers come along
+                    for (int i = 0; i < int(tl->markers.size()); ++i)
+                        if (i != hotMarker && tl->markers[i].t > dragT0_ + 1e-4f) rippleFrom_.push_back({i, tl->markers[i].t});
+#endif
+            }
         } else if (hotK >= 0) {
             KeyRow& r = rowsV[hotU];
             selMarker_ = -1;
@@ -4061,11 +4339,17 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
         } else { deselectKeys(); selMarker_ = -1; keyDrag_ = 3; tl->playing = false; }  // empty sheet: scrub (Blender)
     }
     if (keyDrag_ && ImGui::IsMouseDown(0)) {
-        if (keyDrag_ == 3) tl->time = tl->Snap(xt(mp.x));
+        if (keyDrag_ == 7) {
+            if (bar && barH > knobH) rowScroll_ = std::max(0, std::min(allRows - rows, int((mp.y - barGrab_ - yRows) / (barH - knobH) * (allRows - rows) + 0.5f)));
+        } else if (keyDrag_ == 3) tl->time = tl->Snap(xt(mp.x));
         else if (keyDrag_ == 5) tl->audioOffset = std::max(0.0f, tl->Snap(dragT0_ + xt(mp.x) - dragLast_));
         else if (keyDrag_ == 6) { if (videoDragCam_ >= 0 && videoDragCam_ < int(data.cams->size())) (*data.cams)[videoDragCam_].video.start = tl->Snap(dragT0_ + xt(mp.x) - dragLast_); }
         else if (keyDrag_ == 4) {
-            if (selMarker_ >= 0 && selMarker_ < int(tl->markers.size())) tl->markers[selMarker_].t = tl->Snap(dragT0_ + xt(mp.x) - dragLast_);
+            if (selMarker_ >= 0 && selMarker_ < int(tl->markers.size())) {
+                tl->markers[selMarker_].t = tl->Snap(dragT0_ + xt(mp.x) - dragLast_);
+                const float moved = tl->markers[selMarker_].t - dragT0_;
+                for (const auto& [i, t0] : rippleFrom_) if (i < int(tl->markers.size())) tl->markers[i].t = tl->Snap(t0 + moved);
+            }
         } else {
             const float d = tl->Snap(xt(mp.x)) - tl->Snap(dragLast_);
             if (std::fabs(d) > 0.5f / tl->fps) {
@@ -4124,11 +4408,36 @@ void Ui::TimelinePanel(const PanelData& data, PanelActions& act, const PoseSetti
                 for (int c = 0; c < int(data.cams->size()); ++c)
                     if (ImGui::Selectable((*data.cams)[c].name.c_str(), mk.cam == c)) mk.cam = c;
             ImGui::Separator();
+#ifdef NFSUMA_SHOWCASE
+            ImGui::Separator();  // session 41: Uma switch (the active added Uma becomes the picked one from here)
+            if (mk.uma >= 0) {
+                std::string who = "an Uma";
+                for (const auto& su : data.sceneUmas) if (su.id == mk.uma) who = su.name;
+                ImGui::TextDisabled("Uma switch (%s)", who.c_str());
+                if (ImGui::Selectable("Remove the Uma switch")) { mk.uma = -1; mk.outfit.clear(); act.keysEdited = true; }
+            } else ImGui::TextDisabled("Uma switch: the active added Uma becomes");
+            if (data.activeUma > 0 && data.activeUma < int(data.sceneUmas.size())) {
+                if (ImGui::BeginChild("##switchto", ImVec2(h * 10, h * 7), ImGuiChildFlags_Borders)) {
+                    static std::vector<std::pair<std::string, std::string>> az;  // A to Z for picking by name
+                    if (az.size() != data.switchList.size()) { az = data.switchList; std::sort(az.begin(), az.end()); }
+                    for (const auto& [n, folder] : az)
+                        if (ImGui::Selectable(n.c_str(), mk.uma >= 0 && mk.outfit == folder)) {
+                            mk.uma = data.sceneUmas[data.activeUma].id; mk.outfit = folder; mk.name = n;
+                            strncpy_s(markerName_, n.c_str(), _TRUNCATE);
+                            act.keysEdited = true;
+                        }
+                }
+                ImGui::EndChild();
+            } else ImGui::TextDisabled("(pick an added Uma first)");
+#endif  // NFSUMA_SHOWCASE
+            ImGui::Separator();
             if (ImGui::Selectable("Delete marker")) { tl->markers.erase(tl->markers.begin() + selMarker_); selMarker_ = -1; }
         } else ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    bottomInset_ = ImGui::GetWindowSize().y + 8;
+    // the other panels keep clear of it only while it sits docked at the bottom: moved away, it does not touch them any
+    // more (Vasya session 41: they were squeezed wherever it stood)
+    bottomInset_ = movedPanels_.count("##timeline") ? 0 : ImGui::GetWindowSize().y + 8;
     ImGui::End();
 }
 
@@ -4200,6 +4509,7 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
                 std::string n = line + at;
                 while (!n.empty() && (n.back() == '\r' || n.back() == '\n')) n.pop_back();
                 if (n == "#timeline") timelineH_ = y;
+                else if (n.rfind("#size:", 0) == 0) panelSize_[n.substr(6)] = {std::max(0.0f, x), std::max(0.0f, y)};
                 else if (n == "#pivot") { pivot_ = std::max(0, std::min(4, int(x))); onlyLocations_ = y != 0; }
                 else if (n == "#movectl") showMoveCtl = x != 0;
                 else if (n == "#pause") pauseWorld = x != 0;
@@ -4332,15 +4642,17 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
     const float inspRight = io.DisplaySize.x - m;
     if (selLight || CarSelected()) {  // a studio light / the car selected: its panel in the inspector
         PanelPos("##insp", ImVec2(inspRight, inspTop), ImVec2(1, 0));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(panelW, 0), ImVec2(panelW, PanelMaxH()));
+        PanelLimits("##insp", panelW, 0, panelW, PanelMaxH());
         ImGui::Begin("##insp", nullptr, kPanelFlags);
+        PanelEdges("##insp", true);
         LightPanel(data, act);
         CarPanel(data, act);
         ImGui::End();
     } else if (selCam) {  // a render camera selected: its panel in the inspector
         PanelPos("##insp", ImVec2(inspRight, inspTop), ImVec2(1, 0));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(panelW, 0), ImVec2(panelW, PanelMaxH()));
+        PanelLimits("##insp", panelW, 0, panelW, PanelMaxH());
         ImGui::Begin("##insp", nullptr, kPanelFlags);
+        PanelEdges("##insp", true);
         CamPanel(data, act);
         ImGui::End();
     } else if (inspector_) {  // her column at the right edge, the chosen panel to its left
@@ -4370,8 +4682,9 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
         ImGui::End();
         if (umaTab_ >= 1 && umaTab_ <= 6) {
             PanelPos("##panel", ImVec2(colLeft, inspTop), ImVec2(1, 0));
-            ImGui::SetNextWindowSizeConstraints(ImVec2(panelW, 0), ImVec2(panelW, PanelMaxH()));
+            PanelLimits("##panel", panelW, 0, panelW, PanelMaxH());
             ImGui::Begin("##panel", nullptr, kPanelFlags);
+            PanelEdges("##panel", true);
             if (umaTab_ == 1) {
                 ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kLime), "Motion clips");
                 {   // what she plays: one pick of three (UI pass, Vasya session 39; were two checkboxes that turned
@@ -4398,7 +4711,7 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
                 }
                 ImGui::SetNextItemWidth(-1);
                 ImGui::InputTextWithHint("##filter", "filter (e.g. hello, run05)", filter_, sizeof filter_);
-                if (data.clips && ImGui::BeginListBox("##clips", ImVec2(-1, 10 * ImGui::GetTextLineHeightWithSpacing()))) {
+                if (data.clips && ImGui::BeginListBox("##clips", ImVec2(-1, ListHeight(10)))) {
                     for (const std::string& c : *data.clips) {
                         if (!Contains(c, filter_) || (clipGroup_ && GroupOf(c) != clipGroup_)) continue;
                         const bool sel = c == pose.clipFile;
@@ -4435,10 +4748,14 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
     }
     if (root_ == 4) {  // Scene (CharaStudio's scene save / load list): every Uma, her pose, the view
         PanelPos("##panel2", ImVec2(x, m), ImVec2(0, 0));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(panelW, 0), ImVec2(panelW, PanelMaxH()));
+        PanelLimits("##panel2", panelW, 0, panelW, PanelMaxH());
         ImGui::Begin("##panel2", nullptr, kPanelFlags);
+        PanelEdges("##panel2", true);
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kLime), "Scene");
-        ImGui::SetNextItemWidth(panelW - h * 5.5f);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - h * 4.9f);
+        // after a load / New: the scene worked on (loading Autosave gives the scene it autosaved, not "Autosave": an
+        // Overwrite then went to Autosave and the real scene stayed old, Vasya session 41)
+        if (data.sceneNameSerial != sceneNameSeen_) { sceneNameSeen_ = data.sceneNameSerial; strncpy_s(sceneName_, data.sceneName.c_str(), _TRUNCATE); }
         ImGui::InputTextWithHint("##scenename", "scene name", sceneName_, sizeof sceneName_);
         ImGui::SameLine();
         std::string nm = sceneName_;
@@ -4462,14 +4779,14 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
             for (const auto& s : data.scenes) if (s.name == scenePick_) pick = &s;
             if (!pick) { pick = &data.scenes.front(); scenePick_ = pick->name; }
             const float listW = h * 6.5f, sp = ImGui::GetStyle().ItemSpacing.x;
-            const float pw = panelW - listW - sp - ImGui::GetStyle().WindowPadding.x * 2, ph = pw * 9 / 16;
+            const float pw = std::max(h * 4, ImGui::GetContentRegionAvail().x - listW - sp), ph = pw * 9 / 16;
             const float listH = std::max(ph + h * 1.4f, std::min(io.DisplaySize.y * 0.5f, h * 1.1f * float(data.scenes.size()) + 8));
             ImGui::BeginChild("##scenes", ImVec2(listW, listH), ImGuiChildFlags_Borders);
             for (const auto& s : data.scenes) {
                 ImGui::PushID(s.name.c_str());
                 if (ImGui::Selectable(s.name.c_str(), s.name == scenePick_, ImGuiSelectableFlags_AllowDoubleClick)) {
                     scenePick_ = s.name; sceneDelete_.clear();
-                    if (ImGui::IsMouseDoubleClicked(0)) { act.loadScene = s.name; strncpy_s(sceneName_, s.name.c_str(), _TRUNCATE); }
+                    if (ImGui::IsMouseDoubleClicked(0)) act.loadScene = s.name;  // the name box: the scene's own name (an Autosave's origin), below
                 }
                 ImGui::PopID();
             }
@@ -4479,7 +4796,7 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
             if (pick->thumb) ImGui::Image(ImTextureRef(ImTextureID(reinterpret_cast<uintptr_t>(pick->thumb))), ImVec2(pw, ph));
             else { ImGui::Dummy(ImVec2(pw, ph)); }
             const float bw = (pw - sp) * 0.5f;
-            if (ImGui::Button("Load", ImVec2(bw, 0))) { act.loadScene = pick->name; strncpy_s(sceneName_, pick->name.c_str(), _TRUNCATE); }
+            if (ImGui::Button("Load", ImVec2(bw, 0))) act.loadScene = pick->name;
             ImGui::SameLine();
             const bool armed = sceneDelete_ == pick->name;
             if (ImGui::Button(armed ? "Sure?" : "Delete", ImVec2(bw, 0))) {
@@ -4490,8 +4807,9 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
         ImGui::End();
     } else if (root_ == 3) {
         PanelPos("##panel2", ImVec2(x, m), ImVec2(0, 0));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(panelW, 0), ImVec2(panelW, PanelMaxH()));
+        PanelLimits("##panel2", panelW, 0, panelW, PanelMaxH());
         ImGui::Begin("##panel2", nullptr, kPanelFlags);
+        PanelEdges("##panel2", true);
         {   // camera, then system (one panel, Vasya)
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kLime), "Camera");
             { bool fc = data.freeCamera; if (ImGui::Checkbox("Free camera", &fc)) act.toggleCamera = true; }  // on/off = checkbox (UI pass)
@@ -4547,7 +4865,7 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
             if (ImGui::Checkbox("Move Controller box", &showMoveCtl)) SavePanels();
             if (ImGui::Checkbox("Pause world", &pauseWorld)) SavePanels();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop the game while the studio is open (traffic, menu animations). Game input is blocked either way.");
-            if (ImGui::Button("Reset panel places", ImVec2(h * 8, 0))) { movedPanels_.clear(); savedPanels_.clear(); timelineH_ = 0; SavePanels(); }
+            if (ImGui::Button("Reset panel places", ImVec2(h * 8, 0))) { movedPanels_.clear(); savedPanels_.clear(); panelSize_.clear(); timelineH_ = 0; SavePanels(); }
             ImGui::TextDisabled("drag a panel by its empty space to move it");
             ImGui::Separator();
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kLime), "Face key names");
@@ -4619,7 +4937,7 @@ PanelActions Ui::Frame(IDirect3DDevice9* dev, PoseSettings& pose, const PanelDat
     RenderCams(data, act);
     LightIcons(data);
     CarIcons(data);
-    OrientationBar();
+    OrientationBar(data, act);
     Toolbar();          // every selection (it was drawn with her Place panel only)
     PinnedPreview(data);
     if (selKind_ == SelBone && !selBone_.empty() && !grab_.on && !eatClick_) FingerCurl(data);

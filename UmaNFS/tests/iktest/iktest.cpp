@@ -39,8 +39,56 @@ static std::vector<uma::Mat4> Solve(const uma::Model& m, const float* target, co
     return w;
 }
 
-int main() {
+// default elbow / knee targets (PlacePole): square out from the joint, never along the limb
+static void Poles() {
+    float o[3];
+    {   // T-pose arm, the elbow nearer the wrist: behind the elbow, not across her body
+        const float a[3] = {0.1f, 1.2f, 0}, b[3] = {0.4f, 1.2f, 0}, c[3] = {0.65f, 1.2f, 0};
+        PlacePole(HandL, a, b, c, 0.4f, o);
+        CHECK(std::fabs(o[0] - 0.4f) < 1e-3f && std::fabs(o[1] - 1.2f) < 1e-3f && std::fabs(o[2] + 0.4f) < 1e-3f);
+        const float a2[3] = {-0.1f, 1.2f, 0}, b2[3] = {-0.4f, 1.2f, 0.002f}, c2[3] = {-0.65f, 1.2f, 0};  // 2 mm of rest bend
+        PlacePole(HandR, a2, b2, c2, 0.4f, o);
+        CHECK(std::fabs(o[0] + 0.4f) < 1e-3f && o[2] < -0.3f);
+    }
+    {   // a standing leg, thigh and shin of different lengths: in front of the knee, at its height
+        const float a[3] = {0.1f, 0.85f, 0}, b[3] = {0.1f, 0.50f, 0.005f}, c[3] = {0.1f, 0.08f, 0};
+        PlacePole(FootL, a, b, c, 0.4f, o);
+        CHECK(std::fabs(o[1] - 0.50f) < 0.02f && o[2] > 0.35f);
+    }
+    {   // a real bend is followed: an elbow bent down stays down
+        const float a[3] = {0.1f, 1.2f, 0}, b[3] = {0.3f, 1.0f, 0}, c[3] = {0.5f, 1.2f, 0};
+        PlacePole(HandL, a, b, c, 0.4f, o);
+        CHECK(std::fabs(o[0] - 0.3f) < 1e-3f && std::fabs(o[1] - 0.6f) < 1e-3f);
+    }
+    {   // an arm straight out in front: down, not along the arm
+        const float a[3] = {0.1f, 1.2f, 0}, b[3] = {0.1f, 1.2f, 0.3f}, c[3] = {0.1f, 1.2f, 0.55f};
+        PlacePole(HandL, a, b, c, 0.4f, o);
+        CHECK(std::fabs(o[1] - 0.8f) < 1e-3f && std::fabs(o[2] - 0.3f) < 1e-3f);
+    }
+}
+// iktest <model.umamdl>: a real Uma's rest pose, the joints and where the targets go (was: the old placing)
+static void Real(const char* path) {
+    uma::Model m;
+    std::string err;
+    if (!m.Load(path, &err)) { printf("iktest: %s\n", err.c_str()); ++g_fail; return; }
+    for (int l = 0; l < IkLimbCount; ++l) {
+        float p[3][3] = {};
+        const char* n[3] = {IkRootBone(l), IkMidBone(l), IkEndBone(l)};
+        for (int k = 0; k < 3; ++k) for (const uma::Bone& b : m.bones) if (b.name == n[k]) for (int i = 0; i < 3; ++i) p[k][i] = b.bindWorld.m[i * 4 + 3];
+        float o[3], w[3];
+        PlacePole(l, p[0], p[1], p[2], 0.4f, o);
+        for (int i = 0; i < 3; ++i) w[i] = p[1][i] - (p[0][i] + p[2][i]) * 0.5f;
+        const float wl = Len3(w);
+        for (int i = 0; i < 3; ++i) w[i] = p[1][i] + (wl > 1e-3f ? w[i] / wl : 0) * 0.4f;
+        printf("%-8s joint %6.3f %6.3f %6.3f  target %6.3f %6.3f %6.3f  (was %6.3f %6.3f %6.3f)\n", IkPoleName(l),
+               p[1][0], p[1][1], p[1][2], o[0], o[1], o[2], w[0], w[1], w[2]);
+    }
+}
+
+int main(int argc, char** argv) {
     const uma::Model m = Arm();
+    Poles();
+    if (argc > 1) Real(argv[1]);
     {   // a raised arm: on target, and the upper arm rolled no more than the shortest swing from the T-pose gives
         const float T[3] = {0.15f, -0.2f, 0.45f}, pole[3] = {0.4f, 0.3f, 0.2f};
         const std::vector<uma::Mat4> w = Solve(m, T, pole);

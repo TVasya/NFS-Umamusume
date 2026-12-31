@@ -777,3 +777,24 @@ Each CARSFX has its sound state at +156 holding its Car* (offset found at runtim
   TopologyCoordinate::SetSectionPosition 0x5E6870: a car at NaN is in no section and is measured against every section
   polygon (sub_5D70D0), ~185 ms per car per frame (studio at 4 fps). NFSUma skips both renders for a car at NaN and
   for its Uma slot cars (Scripts\NFSUma.cardebug logs renders over 2 ms). What put a traffic car at NaN: not found.
+
+## Replays and the training title (session 41)
+- pReplayManager [0x8650B8]: +0 playing back, +4 recording, +8 ended, +0x8C stream. Stream (sub_575270 reads): +0x10 bit
+  position, +0x20 items in all, +0x24 items read so far (goes back when a replay is restarted from its menu, which stays
+  in playback). A replay opened mid-race may start partway (seen once: read 3185, 12-17) or at the race's start (read 2, opened ~7 s
+  in, 12-20); after the finish it starts at read 2. GetData 0x5790E0 sets +8 when the stream's +40 error flag is set.
+- WorldTimer 0x86518C is the key we keep our race state by while recording (put back by the game for a
+  replay from the start: seen in the log 12-20; partway start not seen yet). It starts again with each race load.
+- Boot stop seen twice (2026-12-13, Map Testing, passed later): UnloadMemoryFile 0x440540 breakpoint at 0x4405A9 (block
+  header byte +9 != 34), called from 0x45A516 after the sound library's open 0x722B6A failed (-10 not set up / -9 no slot).
+- IconScrollerMenu::RefreshHeader 0x50DA50: FEngSetLanguageHash(screen[77], option +44), (screen[78], option +48).
+  FEngSetLanguageHash 0x50C900 marks the FEString dirty (+28 |= 0x400000) only when the hash differs from +96.
+- Crash leaving a mid-race replay back to the race (2026-12-20 15:18, WER: c0000005 at 0x60BCF8, no NFSUma dump): the
+  replay itself had played (started at read 9323, our state put back at world clock 148670). 0x60BCF0 (thiscall, 4 args,
+  ret 0x10) writes [ecx+0x0C..0x18]; called at 0x5FBA3E in 0x5FB5F0 (a Car's snapshot save / load, stream edi, load when
+  stream +0x41; called from 0x5FF9C6) with ecx = car+0x914. 0x60BD10 (stream, &car+0x914) stores the object's byte
+  +8 and on load sets car+0x914 = table 0x89E970[byte]: the game's handle table (127 slots, lowest free taken by
+  ctor 0x63B590, objects of 0x2C bytes, list 0x8A2CA4; ~40 users). Car+0x914's object is made in 0x604260 (Car ctor,
+  0x575620 alloc 0x2C). The slot read back was empty: an object that held that slot when the snapshot was taken was
+  gone at restore. Not yet known what freed it (IDA was not answering; dtor probably 0x63B610).
+

@@ -33,6 +33,9 @@ struct SceneFile {
     std::vector<StudioCar> addedCars;  // cars added by model (session 34): "cars", each with its "model"
     // who the player was when saved (session 33): "uma" (name = her slot) or "car" (name = the car model); "" older
     std::string playerKind, playerName;
+    // an autosave: the scene it was made from (session 41: loading Autosave put "Autosave" in the name box, and the
+    // next Overwrite went there instead of the scene being worked on); "" none
+    std::string origin;
 };
 
 bool SaveSceneFile(const std::string& file, const SceneFile& s);

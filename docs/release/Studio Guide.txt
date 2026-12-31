@@ -25,7 +25,8 @@ Right, under tree - the selected Uma's panels (Outfit, Motion clips, Face, FK, I
 Bottom left       - Place (position, turn, size)
 Bottom            - camera bookmarks (Save, then a number to store the view; the number brings it back),
                     or the timeline in Video mode
-Every panel can be dragged and remembers its place (System > Reset panel places).
+Every panel can be dragged and remembers its place (System > Reset panel places). The Scene tree, the options panels,
+the pinned camera and the timeline can also be sized by their edges (the timeline's height by the line on its top).
 
 Camera:
 Fly (default):
@@ -99,12 +100,12 @@ The Car panel has the same as numbers, plus Wheels roll as it moves and Back to 
 Closing the studio gives your car back to the game where it was.
 
 Cameras and lights:
-1. Add > Camera puts a render camera where you are looking. Its panel has FOV, roll, Look through (Numpad 0),
+1. Add > Camera puts a render camera where you are looking. Its panel has FOV, roll, Look through (V or Numpad 0; also top right),
    Pin preview (its picture in a small movable panel) and Take picture (a PNG of exactly what it sees, into
    <game folder>\Screenshots).
 2. While looking through, the shot is a frame in the middle of the screen and the rest is darkened
    (Frame size, Passepartout). Pictures and renders never show the frame.
-3. Video overlay per camera: a video file (Add new video... copies one into UmaStudio\video) laid over the shot,
+3. Video overlay per camera (O shows / hides it): a video file (Add new video... copies one into UmaStudio\video) laid over the shot,
    with opacity, Stretch / Fit / Crop, start frame, By time / By frame and optional sound. Use it to match the shots
    of an existing video. Copy / paste it between cameras.
 4. Add > Key light / Rim light: a sun with an arrow. Colour, strength and how much of the game's light stays.

@@ -68,29 +68,32 @@ float SmoothWeight(float u, const std::vector<float>* P, float tp, const std::ve
     const float u2 = u * u, u3 = u2 * u;
     return (u3 - 2 * u2 + u) * k0 + (3 * u2 - 2 * u3) + (u3 - u2) * k1;  // Hermite, 0 -> 1
 }
-// Per value, like Blender's F-curves (session 39: one weight for a whole channel stopped all three head axes where only
-// one turned back). Auto-clamped: the slope at a key is (next - prev) / (time between them), flat at the first /
-// last key and where this value turns back or holds; the slope is capped so the curve stays between its keys.
-float SmoothValue(float u, const float* p, float tp, float a, float ta, float b, float tb, const float* n, float tn) {
-    const float D = tb - ta, d = b - a;
-    if (D <= 1e-6f || std::fabs(d) < 1e-9f) return a + d * u;  // a hold: no curve to bend
-    float m0 = 0, m1 = 0;  // slopes in value per second
-    if (p && ta - tp > 1e-6f && (a - *p) * d > 0) m0 = (b - *p) / (tb - tp);
-    if (n && tn - tb > 1e-6f && (*n - b) * d > 0) m1 = (*n - a) / (tn - ta);
-    const float lim = 3 * d / D;  // no overshoot (Fritsch-Carlson's limit)
-    if (std::fabs(m0) > std::fabs(lim)) m0 = lim;
-    if (std::fabs(m1) > std::fabs(lim)) m1 = lim;
-    const float u2 = u * u, u3 = u2 * u;
-    return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * D * m0 + (3 * u2 - 2 * u3) * b + (u3 - u2) * D * m1;
-}
-// a state's plain-number fields in a fixed order (turns / quaternions left out: they keep the channel's weight)
-void ValueFields(UndoState& s, std::vector<float*>& f) {
+constexpr int kCurveReach = 4;  // keys looked at each side of a segment: further ones change it by < 0.01 %
+// one channel's own numbers and turns (3x3), for the per-value curves; stepped ones (modes, presets) are not in it
+void ChannelFields(UndoState& s, const std::string& ch, std::vector<float*>& num, std::vector<float*>& turn) {
     PoseSettings& p = s.pose;
-    auto add = [&](float* v, int n) { for (int i = 0; i < n; ++i) f.push_back(v + i); };
-    add(p.pos, 3); add(p.scale, 3); add(&p.yaw, 1); add(&p.tailSway, 1); add(&p.speed, 1); add(p.partWeight, 3);
-    add(&p.comicSize, 1); add(&p.comicDepth, 1); add(&p.headWeight, 1); add(&p.neckShare, 1); add(p.lookTarget, 3);
-    add(&p.ikTarget[0][0], 12); add(&p.poleTarget[0][0], 12); add(p.hipsTarget, 3); add(p.footRoll, 2);
-    add(&s.curl[0][0], 10); add(s.handCurl, 2);
+    auto add = [&](float* v, int n) { for (int i = 0; i < n; ++i) num.push_back(v + i); };
+    const int at = ch.empty() || !isdigit((unsigned char)ch.back()) ? -1 : ch.back() - '0';
+    if (ch == "place") { add(p.pos, 3); add(p.scale, 3); add(&p.yaw, 1); turn.push_back(p.rot); }
+    else if (ch == "face") { add(p.partWeight, 3); add(&p.comicSize, 1); add(&p.comicDepth, 1); }
+    else if (ch == "look") { add(&p.headWeight, 1); add(&p.neckShare, 1); add(p.lookTarget, 3); }
+    else if (ch == "tail") add(&p.tailSway, 1);
+    else if (ch == "hips") { add(p.hipsTarget, 3); turn.push_back(p.hipsRot); }
+    else if (ch.rfind("ik:", 0) == 0 && at >= 0 && at < 4) { add(p.ikTarget[at], 3); turn.push_back(p.ikRot[at]); }
+    else if (ch.rfind("pole:", 0) == 0 && at >= 0 && at < 4) add(p.poleTarget[at], 3);
+    else if (ch.rfind("roll:", 0) == 0 && at >= 0 && at < 2) add(&p.footRoll[at], 1);
+    else if (ch.rfind("curl:", 0) == 0 && at >= 0 && at < 2) { add(s.curl[at], 5); add(&s.handCurl[at], 1); }
+}
+// does this key's channel hold numbers a curve may run through (a target that was never placed is 0 0 0)
+bool ChannelSet(const UndoState& s, const std::string& ch) {
+    const PoseSettings& p = s.pose;
+    const int at = ch.empty() || !isdigit((unsigned char)ch.back()) ? -1 : ch.back() - '0';
+    if (ch == "hips") return p.hipsSet;
+    if (ch == "look") return p.lookTargetSet;
+    if (ch == "tail") return p.tailSway >= 0;
+    if (ch.rfind("ik:", 0) == 0) return at >= 0 && at < 4 && p.ikSet[at];
+    if (ch.rfind("pole:", 0) == 0) return at >= 0 && at < 4 && p.poleSet[at];
+    return true;
 }
 void LerpN(float* out, const float* a, const float* b, int n, float w) { for (int i = 0; i < n; ++i) out[i] = Lerp(a[i], b[i], w); }
 
@@ -119,8 +122,63 @@ void FromQuat(const uma::Quat& q, float* m) {
     m[6] = 2 * (x * z - y * w);     m[7] = 2 * (y * z + x * w);     m[8] = 1 - 2 * (x * x + y * y);
 }
 void BlendRot(float* out, const float* a, const float* b, float w) { FromQuat(Nlerp(ToQuat(a), ToQuat(b), w), out); }
+// a turn through several keys: each quaternion component on its own curve, then unit length (Blender's quaternion
+// curves). One weight for the whole turn made its speed jump at the keys
+uma::Quat CurveQuat(const std::vector<float>& t, std::vector<uma::Quat> q, float at) {
+    std::vector<float> c[4];
+    for (size_t k = 0; k < q.size(); ++k) {
+        if (k && q[k].x * q[k - 1].x + q[k].y * q[k - 1].y + q[k].z * q[k - 1].z + q[k].w * q[k - 1].w < 0) q[k] = {-q[k].x, -q[k].y, -q[k].z, -q[k].w};
+        c[0].push_back(q[k].x); c[1].push_back(q[k].y); c[2].push_back(q[k].z); c[3].push_back(q[k].w);
+    }
+    float r[4], l = 0;
+    for (int i = 0; i < 4; ++i) { r[i] = KeyCurve(t.data(), c[i].data(), int(t.size()), at); l += r[i] * r[i]; }
+    l = std::sqrt(l);
+    return l > 1e-6f ? uma::Quat{r[0] / l, r[1] / l, r[2] / l, r[3] / l} : q.front();
+}
 
 }  // namespace
+
+// A cubic spline through the keys whose speed and acceleration run on through every key (a C2 spline), flat at the
+// first / last key and where the value turns back or holds, and never steeper than 3x the segments beside a key (no
+// overshoot). The same curve as Blender's default (Auto Clamped handles, Continuous Acceleration): checked against
+// Blender 5.3.1 on Vasya's animation, worst 0.03 % of a movement's range; the slopes used before were up to 13 % off
+// (session 41). The slopes: the spline's tridiagonal equations, solved by sweeps with each slope kept in its limits.
+float KeyCurve(const float* t, const float* v, int n, float at) {
+    if (n <= 0) return 0;
+    if (n == 1 || at <= t[0]) return v[0];
+    if (at >= t[n - 1]) return v[n - 1];
+    constexpr int kMax = 32;
+    if (n > kMax) {  // (callers pass a few keys round the segment)
+        int i = 0;
+        while (i + 2 < n && t[i + 1] <= at) ++i;
+        const int a = std::max(0, std::min(i - kMax / 2 + 1, n - kMax));
+        return KeyCurve(t + a, v + a, kMax, at);
+    }
+    double h[kMax], s[kMax], m[kMax] = {}, cap[kMax] = {};
+    for (int i = 0; i + 1 < n; ++i) { h[i] = std::max(1e-6, double(t[i + 1]) - t[i]); s[i] = (double(v[i + 1]) - v[i]) / h[i]; }
+    for (int i = 1; i + 1 < n; ++i)
+        if (s[i - 1] * s[i] > 0) {  // else flat: turns back, or a hold
+            cap[i] = 3 * std::min(std::fabs(s[i - 1]), std::fabs(s[i]));
+            m[i] = std::max(-cap[i], std::min(cap[i], (s[i - 1] + s[i]) * 0.5));
+        }
+    for (int sweep = 0; sweep < 40; ++sweep) {
+        double change = 0;
+        for (int i = 1; i + 1 < n; ++i) {
+            if (cap[i] <= 0) continue;
+            const double a = 1 / h[i - 1], c = 1 / h[i];
+            double x = (3 * (s[i - 1] * a + s[i] * c) - m[i - 1] * a - m[i + 1] * c) / (2 * (a + c));
+            x = s[i] > 0 ? std::max(0.0, std::min(cap[i], x)) : std::min(0.0, std::max(-cap[i], x));
+            change = std::max(change, std::fabs(x - m[i]) / cap[i]);
+            m[i] = x;
+        }
+        if (change < 1e-5) break;
+    }
+    int i = 0;
+    while (i + 2 < n && t[i + 1] <= at) ++i;
+    const double D = h[i], u = (double(at) - t[i]) / D, d = double(v[i + 1]) - v[i];
+    // from v[i]: world places are thousands of metres, the movement millimetres
+    return float(v[i] + (u * u * (3 - 2 * u)) * d + u * (1 - u) * (1 - u) * D * m[i] - u * u * (1 - u) * D * m[i + 1]);
+}
 
 UndoState Blend(const UndoState& a, const UndoState& b, float w) {
     if (w <= 0) return a;
@@ -441,7 +499,6 @@ bool AnimTrack::Evaluate(float t, UndoState& out, FaceBlend* face, const UndoSta
             if (t < a.t || t > b.t) continue;
             const float span = b.t - a.t;
             float u = span > 1e-6f ? (t - a.t) / span : 1;
-            const float uLin = u;  // the plain time fraction (the per-value curves below take it)
             if (a.interp == InterpConstant) u = 0;
             else if (a.interp == InterpSmooth) {  // Blender's auto-clamped handles (SmoothWeight)
                 const std::vector<float> A = ChannelNumbers(a.s, c), B = ChannelNumbers(b.s, c);
@@ -452,49 +509,65 @@ bool AnimTrack::Evaluate(float t, UndoState& out, FaceBlend* face, const UndoSta
                                  i + 2 < on.size() ? &N : nullptr, i + 2 < on.size() ? on[i + 2]->t : 0);
             }
             ChannelBlend(out, src(a, ta), src(b, tb), u, c);
-            if (a.interp == InterpSmooth) {
-                // per value (Blender's F-curves): every plain number of this channel that changes between a and b
-                // gets its own curve over its own neighbours; turns keep the channel weight u (above)
-                const AnimKey* kp = i > 0 ? on[i - 1] : nullptr;
-                const AnimKey* kn = i + 2 < on.size() ? on[i + 2] : nullptr;
-                auto only = [&](const AnimKey& k, UndoState& o) {  // a fresh state with just this channel of k
-                    UndoState tmp;
-                    o.bones.clear(); o.pose.keys.clear();
-                    const UndoState& s = src(k, tmp);
-                    ChannelBlend(o, s, s, 0, c);
-                };
-                UndoState sa, sb, sp, sn;
-                only(a, sa); only(b, sb);
-                if (kp) only(*kp, sp);
-                if (kn) only(*kn, sn);
-                std::vector<float*> fa, fb, fp, fn, fo;
-                ValueFields(sa, fa); ValueFields(sb, fb); ValueFields(sp, fp); ValueFields(sn, fn); ValueFields(out, fo);
-                for (size_t j = 0; j < fa.size(); ++j) {
-                    if (*fa[j] == *fb[j]) continue;  // not this channel's, or held: the blend has it already
-                    *fo[j] = SmoothValue(uLin, kp ? fp[j] : nullptr, kp ? kp->t : 0, *fa[j], a.t, *fb[j], b.t,
-                                         kn ? fn[j] : nullptr, kn ? kn->t : 0);
+            if (a.interp == InterpSmooth && ChannelSet(a.s, c) && ChannelSet(b.s, c)) {
+                // per value (Blender's F-curves): every number and turn of this channel on its own curve through the
+                // keys round this segment (KeyCurve)
+                size_t lo = i, hi = i + 1;
+                while (lo > 0 && i - lo < size_t(kCurveReach) && ChannelSet(on[lo - 1]->s, c)) --lo;
+                while (hi + 1 < on.size() && hi - i - 1 < size_t(kCurveReach) && ChannelSet(on[hi + 1]->s, c)) ++hi;
+                const int n = int(hi - lo + 1);
+                std::vector<float> kt, kv(n);
+                std::vector<UndoState> carried(target ? n : 0);  // targets: each key's carried to her place now
+                std::vector<std::vector<float*>> num(n), turn(n);
+                for (int k = 0; k < n; ++k) {
+                    const AnimKey& ke = *on[lo + k];
+                    kt.push_back(ke.t);
+                    if (target) src(ke, carried[k]);
+                    ChannelFields(target ? carried[k] : const_cast<UndoState&>(ke.s), c, num[k], turn[k]);  // (read only)
                 }
-                for (const auto& kv : sa.bones) {  // FK: each Euler axis on its own (Blender's rotation curves)
-                    const auto ib = sb.bones.find(kv.first);
-                    const auto io = out.bones.find(kv.first);
-                    if (ib == sb.bones.end() || io == out.bones.end()) continue;
-                    const auto ip = kp ? sp.bones.find(kv.first) : sp.bones.end();
-                    const auto in = kn ? sn.bones.find(kv.first) : sn.bones.end();
-                    for (int x = 0; x < 3; ++x) {
-                        if (kv.second.euler[x] == ib->second.euler[x]) continue;
-                        io->second.euler[x] = SmoothValue(uLin, ip != sp.bones.end() ? &ip->second.euler[x] : nullptr, kp ? kp->t : 0,
-                                                          kv.second.euler[x], a.t, ib->second.euler[x], b.t,
-                                                          in != sn.bones.end() ? &in->second.euler[x] : nullptr, kn ? kn->t : 0);
+                std::vector<float*> on1, ot;
+                ChannelFields(out, c, on1, ot);
+                const PoseSettings &pa = a.s.pose, &pb = b.s.pose;
+                for (size_t j = 0; j < on1.size(); ++j) {
+                    if (c == "face" && (j < 3 ? pa.partFace[j] != pb.partFace[j] : pa.comicEye != pb.comicEye)) continue;  // stepped
+                    for (int k = 0; k < n; ++k) kv[k] = *num[k][j];
+                    *on1[j] = KeyCurve(kt.data(), kv.data(), n, t);
+                }
+                for (size_t j = 0; j < ot.size(); ++j) {
+                    std::vector<uma::Quat> q;
+                    for (int k = 0; k < n; ++k) q.push_back(ToQuat(turn[k][j]));
+                    FromQuat(CurveQuat(kt, q, t), ot[j]);
+                }
+                if (Starts(c, "fk:")) {  // each Euler axis on its own; a key without the bone: no offset
+                    const std::string bone = c.substr(3);
+                    const auto io = out.bones.find(bone);
+                    if (io != out.bones.end()) {
+                        bool frozen = true;
+                        std::vector<FkBone> kb;
+                        for (int k = 0; k < n; ++k) {
+                            const auto it = on[lo + k]->s.bones.find(bone);
+                            kb.push_back(it != on[lo + k]->s.bones.end() ? it->second : FkBone{});
+                            frozen &= kb.back().frozen;
+                        }
+                        for (int x = 0; x < 3; ++x) {
+                            for (int k = 0; k < n; ++k) kv[k] = kb[k].euler[x];
+                            io->second.euler[x] = KeyCurve(kt.data(), kv.data(), n, t);
+                        }
+                        if (frozen) {
+                            std::vector<uma::Quat> q;
+                            for (const FkBone& f : kb) q.push_back(f.base);
+                            io->second.base = CurveQuat(kt, q, t);
+                        }
                     }
-                }
-                for (const auto& kv : sa.pose.keys) {  // shape keys
-                    const auto ib = sb.pose.keys.find(kv.first);
-                    if (ib == sb.pose.keys.end() || kv.second == ib->second) continue;
-                    const auto ip = kp ? sp.pose.keys.find(kv.first) : sp.pose.keys.end();
-                    const auto in = kn ? sn.pose.keys.find(kv.first) : sn.pose.keys.end();
-                    out.pose.keys[kv.first] = SmoothValue(uLin, ip != sp.pose.keys.end() ? &ip->second : nullptr, kp ? kp->t : 0,
-                                                          kv.second, a.t, ib->second, b.t,
-                                                          in != sn.pose.keys.end() ? &in->second : nullptr, kn ? kn->t : 0);
+                } else if (Starts(c, "shape:")) {
+                    const uint32_t id = uint32_t(std::strtoul(c.c_str() + 6, nullptr, 10));
+                    if (pa.keys.count(id) || pb.keys.count(id)) {
+                        for (int k = 0; k < n; ++k) {
+                            const auto it = on[lo + k]->s.pose.keys.find(id);
+                            kv[k] = it != on[lo + k]->s.pose.keys.end() ? it->second : 0.0f;
+                        }
+                        out.pose.keys[id] = KeyCurve(kt.data(), kv.data(), n, t);
+                    }
                 }
             }
             // face presets cannot be lerped as numbers: the next key's presets are mixed in at u
@@ -516,7 +589,7 @@ bool AnimTrack::Evaluate(float t, UndoState& out, FaceBlend* face, const UndoSta
 std::string AnimSnap::Key() const {
     std::string k;
     auto raw = [&](const void* d, size_t n) { k.append(static_cast<const char*>(d), n); };
-    for (const Marker& m : markers) { raw(&m.t, sizeof m.t); raw(&m.cam, sizeof m.cam); k += m.name; k += '|'; }
+    for (const Marker& m : markers) { raw(&m.t, sizeof m.t); raw(&m.cam, sizeof m.cam); raw(&m.uma, sizeof m.uma); k += m.name; k += '>'; k += m.outfit; k += '|'; }
     k += '#';
     for (const auto* objs : {&camKeys, &lightKeys}) {
         for (const auto& keys : *objs) {
@@ -652,24 +725,44 @@ bool ObjEvaluate(const std::vector<ObjKey>& keys, float t, std::vector<float>& o
         if (t < a.t || t > b.t) continue;
         const float span = b.t - a.t;
         float u = span > 1e-6f ? (t - a.t) / span : 1;
-        const float uLin = u;
         if (a.interp == InterpConstant) u = 0;
-        else if (a.interp == InterpSmooth)  // Blender's auto-clamped handles (SmoothWeight), over the object's numbers
-            u = SmoothWeight(u, i > 0 ? &keys[i - 1].v : nullptr, i > 0 ? keys[i - 1].t : 0, a.v, a.t, b.v, b.t,
-                             i + 2 < keys.size() ? &keys[i + 2].v : nullptr, i + 2 < keys.size() ? keys[i + 2].t : 0);
         out = a.v;
         if (a.v.size() != b.v.size()) return true;
         for (size_t j = 0; j < out.size(); ++j) out[j] = Lerp(a.v[j], b.v[j], u);
         if (out.size() >= 12) BlendRot(&out[3], &a.v[3], &b.v[3], u);  // the turn
-        if (a.interp == InterpSmooth) {  // per value (Blender's F-curves), all but the turn (3..11)
-            const ObjKey* kp = i > 0 ? &keys[i - 1] : nullptr;
-            const ObjKey* kn = i + 2 < keys.size() ? &keys[i + 2] : nullptr;
-            if (kp && kp->v.size() != out.size()) kp = nullptr;
-            if (kn && kn->v.size() != out.size()) kn = nullptr;
+        if (a.interp == InterpSmooth) {  // every number and the turn on their own curves (KeyCurve, Blender's F-curves)
+            size_t lo = i, hi = i + 1;
+            while (lo > 0 && i - lo < size_t(kCurveReach) && keys[lo - 1].v.size() == out.size()) --lo;
+            while (hi + 1 < keys.size() && hi - i - 1 < size_t(kCurveReach) && keys[hi + 1].v.size() == out.size()) ++hi;
+            const int n = int(hi - lo + 1);
+            std::vector<float> kt, kv(n);
+            for (int k = 0; k < n; ++k) kt.push_back(keys[lo + k].t);
             for (size_t j = 0; j < out.size(); ++j) {
                 if (out.size() >= 12 && j >= 3 && j < 12) continue;
-                out[j] = SmoothValue(uLin, kp ? &kp->v[j] : nullptr, kp ? kp->t : 0, a.v[j], a.t, b.v[j], b.t,
-                                     kn ? &kn->v[j] : nullptr, kn ? kn->t : 0);
+                for (int k = 0; k < n; ++k) kv[k] = keys[lo + k].v[j];
+                out[j] = KeyCurve(kt.data(), kv.data(), n, t);
+            }
+            if (out.size() == 13) {  // a render camera: yaw, pitch and roll each on their own (Blender's camera Euler), so
+                                     // a pan between level shots stays level
+                std::vector<float> e[3];
+                RenderCam c;
+                for (int k = 0; k < n; ++k) {
+                    UnpackCam(keys[lo + k].v, c);
+                    float y, p;
+                    CamYawPitch(c, y, p);
+                    float r = CamRoll(c);
+                    if (k) {  // the short way round from the key before
+                        y = e[0].back() + std::remainder(y - e[0].back(), 6.2831853f);
+                        r = e[2].back() + std::remainder(r - e[2].back(), 360.0f);
+                    }
+                    e[0].push_back(y); e[1].push_back(p); e[2].push_back(r);
+                }
+                CamSet(c, KeyCurve(kt.data(), e[0].data(), n, t), KeyCurve(kt.data(), e[1].data(), n, t), KeyCurve(kt.data(), e[2].data(), n, t));
+                for (int k = 0; k < 9; ++k) out[3 + k] = c.rot[k];
+            } else if (out.size() >= 12) {
+                std::vector<uma::Quat> q;
+                for (int k = 0; k < n; ++k) q.push_back(ToQuat(&keys[lo + k].v[3]));
+                FromQuat(CurveQuat(kt, q, t), &out[3]);
             }
         }
         return true;
@@ -688,6 +781,12 @@ int Timeline::CameraAt(float t) const {
     for (const Marker& m : markers)
         if (m.cam >= 0 && m.t <= t + 1e-4f && m.t > best) { best = m.t; cam = m.cam; }
     return cam;
+}
+const std::string* Timeline::UmaOutfitAt(int uma, float t) const {
+    const std::string* o = nullptr; float best = -1e30f;
+    for (const Marker& m : markers)
+        if (m.uma == uma && !m.outfit.empty() && m.t <= t + 1e-4f && m.t > best) { best = m.t; o = &m.outfit; }
+    return o;
 }
 
 }  // namespace studio

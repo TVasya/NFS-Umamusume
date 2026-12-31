@@ -14,6 +14,9 @@ const char* IkEndBone(int limb);  // Wrist_L / Wrist_R / Ankle_L / Ankle_R
 const char* IkMidBone(int limb);
 const char* IkRootBone(int limb); // Arm_L / Arm_R / Thigh_L / Thigh_R  // Elbow_L / Elbow_R / Knee_L / Knee_R
 const char* IkPoleName(int limb); // "Elbow L" ...
+// where an elbow / knee target goes when it is switched on: dist out from the middle joint b along the limb's bend
+// (a, b, c = its root, middle and end joints, model space); a (nearly) straight limb: knees forward, elbows back
+void PlacePole(int limb, const float a[3], const float b[3], const float c[3], float dist, float out[3]);
 
 class TwoBoneIk {
 public:

@@ -87,6 +87,19 @@ public:
     // bits. Recording: stored, false. Playing back: replaced by the recorded ones, true. Neither: false.
     virtual bool ReplayInput(uint8_t& inOut) { (void)inOut; return false; }
     virtual bool ReplayPlaying() { return false; }
+    // grows each time a recording or a playback starts, a replay restarted from its menu included (session 41: the
+    // game stays in playback then, so watching for playback on / off missed it and the 2nd run diverged at once).
+    // Everything of ours that steers the world starts over when it changes, as it did when the recording began
+    virtual int ReplayGeneration() { return 0; }
+    // our own race-step state kept in the game layer (drag lane smoothing, car contact) back to a race's first step
+    virtual void ResetRaceSim() {}
+    // replay snapshots (session 41): a replay opened mid-race starts from a point a few seconds back, the game's world
+    // put back there. WorldClock = the game's own world time (put back with it); while recording, our state is kept
+    // per clock value and restored when a playback (or the race after it) starts at that value
+    virtual bool ReplayRecording() { return false; }
+    virtual uint32_t WorldClock() { return 0; }
+    virtual std::vector<uint8_t> SaveRaceSim() { return {}; }
+    virtual void LoadRaceSim(const std::vector<uint8_t>& b) { (void)b; }
     // Studio (docs/STUDIO_PLAN.md): the world stops stepping (cars, AI, her animation clock), the HUD is not drawn,
     // and the player's camera is ours (eye / at, Z up; null = the game's)
     virtual void SetWorldFrozen(bool on, float speed = 0) { (void)on; (void)speed; }

@@ -43,12 +43,12 @@ void VideoClip::Want(float t) {
 
 IDirect3DTexture9* VideoClip::Texture(IDirect3DDevice9* dev) {
     std::lock_guard<std::mutex> l(m_);
-    if (!frameNew_ || frame_.empty() || !dev) return tex_;
+    if (!frameNew_ || !frame_ || !dev) return tex_;
     frameNew_ = false;
     if (!tex_ && FAILED(dev->CreateTexture(UINT(w_), UINT(h_), 1, 0, D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &tex_, nullptr))) { tex_ = nullptr; return nullptr; }
     D3DLOCKED_RECT r;
     if (SUCCEEDED(tex_->LockRect(0, &r, nullptr, 0))) {
-        for (int y = 0; y < h_; ++y) memcpy(static_cast<char*>(r.pBits) + size_t(r.Pitch) * y, &frame_[size_t(y) * w_], size_t(w_) * 4);
+        for (int y = 0; y < h_; ++y) memcpy(static_cast<char*>(r.pBits) + size_t(r.Pitch) * y, &(*frame_)[size_t(y) * w_], size_t(w_) * 4);
         tex_->UnlockRect(0);
     }
     shownT_ = frameT_;
@@ -138,81 +138,126 @@ void VideoClip::Run() {
     else {
         printf("[Uma] studio video %s: %dx%d, %.2f fps, %.1f s\n", path_.c_str(), w_, h_, fps_, length_);
         ready_ = true;
-        float curT = -1, curEnd = -1;  // the frame decoded last: its time and where it ends
-        bool eos = false;
-        std::vector<unsigned> pix;
+        // The run: decoded frames in a row, oldest first. One step per turn of the loop (show / seek / read one sample),
+        // always for the newest wish: a drag of the playhead never waits for an old one, and what was read on the way
+        // stays usable. Before (Vasya session 41): going back, each new wish threw the reading away before a frame came
+        // out, so nothing moved until the drag stopped; and a frame read but not shown counted as shown, so the picture
+        // stuck until the playhead was wobbled.
+        struct Frame { float t, end; std::shared_ptr<std::vector<unsigned>> pix; };
+        std::deque<Frame> run;
+        constexpr size_t kCacheBytes = 160u << 20;
+        size_t keep = std::max<size_t>(6, std::min<size_t>(120, kCacheBytes / (size_t(w_) * h_ * 4)));
+        const size_t ahead = std::min<size_t>(4, keep / 2);  // frames read ahead of the wanted one
+        bool eos = false, sought = false;  // sought: the run starts right where the last seek landed (nothing dropped)
+        float seekT = -1;                  // the wish of the last seek
+        float pos = -1;                    // the sample read last (-1: none since the seek)
+        float landed = -1, keyGap = 1;     // where the last seek really went; the longest way from a key frame seen
+        float shown = -1, t = 0;
+        auto Seek = [&](float to) {
+            PROPVARIANT pv; PropVariantInit(&pv);
+            pv.vt = VT_I8; pv.hVal.QuadPart = LONGLONG(double(to) * 1e7);
+            reader->SetCurrentPosition(GUID_NULL, pv);  // (to the key frame before)
+            PropVariantClear(&pv);
+            run.clear(); eos = false; sought = true; seekT = landed = to; pos = -1;
+        };
+        // one sample into the run; pictures are copied out only near the wanted time (skipping to it stays fast)
+        auto Read = [&]() {
+            DWORD flags = 0; LONGLONG ts = 0;
+            IMFSample* s = nullptr;
+            if (FAILED(reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, &ts, &s))) { eos = true; return; }
+            if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {  // the real (padded) frame layout
+                IMFMediaType* now = nullptr;
+                if (SUCCEEDED(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, &now))) {
+                    UINT32 w = 0, h = 0;
+                    ReadLayout(now, w, h);
+                    printf("[Uma] studio video %s: decoded as %ux%u, picture %ux%u at %d,%d\n", path_.c_str(), bufW, bufH, w, h, apX, apY);
+                    now->Release();
+                }
+            }
+            if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { SafeRelease(s); eos = true; return; }
+            if (!s) return;
+            LONGLONG dur = 0;
+            s->GetSampleDuration(&dur);
+            Frame f;
+            f.t = float(double(ts) / 1e7); f.end = f.t + (dur > 0 ? float(double(dur) / 1e7) : 1.0f / fps_);
+            if (pos < 0) keyGap = std::max(keyGap, landed - f.t);
+            pos = f.t;
+            if (f.end < t - float(keep) / std::max(1.0f, fps_)) { s->Release(); run.clear(); sought = false; return; }  // far before it yet
+            while (run.size() >= keep) {  // the oldest goes, its memory is used again
+                if (run.front().pix.use_count() == 1) f.pix = std::move(run.front().pix);
+                run.pop_front(); sought = false;
+            }
+            if (!f.pix) f.pix = std::make_shared<std::vector<unsigned>>();
+            bool ok = false;
+            IMFMediaBuffer* buf = nullptr;
+            if (SUCCEEDED(s->GetBufferByIndex(0, &buf))) {
+                IMF2DBuffer* b2 = nullptr;
+                BYTE* p = nullptr; LONG pitch = stride; DWORD len = 0;
+                bool locked = false;
+                const int fh = int(bufH ? bufH : UINT32(h_));
+                if (SUCCEEDED(buf->QueryInterface(IID_PPV_ARGS(&b2))) && SUCCEEDED(b2->Lock2D(&p, &pitch))) locked = true;
+                else {
+                    SafeRelease(b2);  // (it does not lock this way: the plain lock, and its unlock below)
+                    if (SUCCEEDED(buf->Lock(&p, nullptr, &len))) {
+                        locked = true;
+                        if (len && fh && len % DWORD(fh) == 0 && LONG(len / fh) >= w_ * 4) pitch = pitch < 0 ? -LONG(len / fh) : LONG(len / fh);
+                        if (pitch < 0) p += size_t(-pitch) * (fh - 1);  // bottom-up: start at the top row
+                    }
+                }
+                // only whole rows of the picture, inside the frame (a bad layout must not read past it)
+                if (locked && apX >= 0 && apY >= 0 && apY + h_ <= fh && LONG(apX + w_) * 4 <= (pitch < 0 ? -pitch : pitch)) {
+                    f.pix->resize(size_t(w_) * h_);
+                    const BYTE* top = p + LONG_PTR(pitch) * apY + LONG_PTR(apX) * 4;
+                    for (int y = 0; y < h_; ++y) memcpy(&(*f.pix)[size_t(y) * w_], top + LONG_PTR(pitch) * y, size_t(w_) * 4);
+                    ok = true;
+                }
+                if (locked) { if (b2) b2->Unlock2D(); else buf->Unlock(); }
+                SafeRelease(b2);
+                buf->Release();
+            }
+            s->Release();
+            if (ok) run.push_back(std::move(f));
+        };
+        bool idle = true;
         while (!quit_) {
-            float t;
             {
                 std::unique_lock<std::mutex> l(m_);
-                cv_.wait(l, [&] { return quit_ || wantNew_; });
+                if (idle) cv_.wait(l, [&] { return quit_ || wantNew_; });
                 if (quit_) break;
-                t = want_; wantNew_ = false;
+                if (wantNew_) { t = std::max(0.0f, std::min(want_, std::max(0.0f, length_ - 0.5f / fps_))); wantNew_ = false; }
             }
-            t = std::max(0.0f, std::min(t, std::max(0.0f, length_ - 0.5f / fps_)));
-            if (curT >= 0 && t >= curT && (t < curEnd || eos)) continue;  // already shown
-            if (curT < 0 || t < curT || t > curEnd + 1.0f) {  // back, or far ahead: seek (to the key frame before)
-                PROPVARIANT pv; PropVariantInit(&pv);
-                pv.vt = VT_I8; pv.hVal.QuadPart = LONGLONG(double(t) * 1e7);
-                reader->SetCurrentPosition(GUID_NULL, pv);
-                PropVariantClear(&pv);
-                eos = false;
-            }
-            for (int n = 0; n < 2000 && !quit_; ++n) {  // read forward to the frame covering t
-                DWORD flags = 0; LONGLONG ts = 0;
-                IMFSample* s = nullptr;
-                if (FAILED(reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, &ts, &s))) { eos = true; break; }
-                if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { SafeRelease(s); eos = true; break; }
-                if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {  // the real (padded) frame layout
-                    IMFMediaType* now = nullptr;
-                    if (SUCCEEDED(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, &now))) {
-                        UINT32 w = 0, h = 0;
-                        ReadLayout(now, w, h);
-                        printf("[Uma] studio video %s: decoded as %ux%u, picture %ux%u at %d,%d\n", path_.c_str(), bufW, bufH, w, h, apX, apY);
-                        now->Release();
+            idle = false;
+            try {
+                // the frame covering t: the last one that starts by then; before the first one after a seek for this
+                // very time (a video whose first frame starts late) that first one; past the last frame the last
+                int at = -1;
+                for (int i = int(run.size()) - 1; i >= 0 && at < 0; --i) if (run[i].t <= t + 1e-4f) at = i;
+                if (at < 0 && !run.empty() && sought && t >= seekT - 1e-4f) at = 0;
+                if (at == int(run.size()) - 1 && at >= 0 && t >= run[at].end - 1e-4f && !eos) at = -1;  // later than the run: read on
+                if (at >= 0) {
+                    if (run[at].t != shown) {
+                        std::lock_guard<std::mutex> l(m_);
+                        frame_ = run[at].pix; frameT_ = shown = run[at].t; frameNew_ = true;
                     }
+                    if (!eos && run.size() - 1 - at < ahead) Read(); else idle = true;
+                    continue;
                 }
-                if (!s) continue;
-                LONGLONG dur = 0;
-                s->GetSampleDuration(&dur);
-                const float st = float(double(ts) / 1e7), en = st + (dur > 0 ? float(double(dur) / 1e7) : 1.0f / fps_);
-                const bool hit = en > t + 1e-4f;
-                if (hit) {
-                    IMFMediaBuffer* buf = nullptr;
-                    if (SUCCEEDED(s->GetBufferByIndex(0, &buf))) {
-                        IMF2DBuffer* b2 = nullptr;
-                        BYTE* p = nullptr; LONG pitch = stride; DWORD len = 0;
-                        bool locked = false;
-                        const int fh = int(bufH ? bufH : UINT32(h_));
-                        if (SUCCEEDED(buf->QueryInterface(IID_PPV_ARGS(&b2))) && SUCCEEDED(b2->Lock2D(&p, &pitch))) locked = true;
-                        else if (SUCCEEDED(buf->Lock(&p, nullptr, &len))) {
-                            locked = true;
-                            if (len && fh && len % DWORD(fh) == 0 && LONG(len / fh) >= w_ * 4) pitch = pitch < 0 ? -LONG(len / fh) : LONG(len / fh);
-                            if (pitch < 0) p += size_t(-pitch) * (fh - 1);  // bottom-up: start at the top row
-                        }
-                        // only whole rows of the picture, inside the frame (a bad layout must not read past it)
-                        const bool fits = locked && apX >= 0 && apY >= 0 && apY + h_ <= fh && LONG(apX + w_) * 4 <= (pitch < 0 ? -pitch : pitch);
-                        if (fits) {
-                            pix.resize(size_t(w_) * h_);
-                            const BYTE* top = p + LONG_PTR(pitch) * apY + LONG_PTR(apX) * 4;
-                            for (int y = 0; y < h_; ++y) memcpy(&pix[size_t(y) * w_], top + LONG_PTR(pitch) * y, size_t(w_) * 4);
-                        }
-                        if (locked) {
-                            if (b2) b2->Unlock2D(); else buf->Unlock();
-                        }
-                        SafeRelease(b2);
-                        buf->Release();
-                    }
-                    std::lock_guard<std::mutex> l(m_);
-                    frame_.swap(pix); frameT_ = st; frameNew_ = true;
+                // back only when the reading has passed t: a playhead dragged back meets the reading on its way there
+                const bool back = seekT < 0 || (run.empty() ? pos > t : t < run.front().t);
+                const bool ahead1s = !run.empty() && t > run.back().end + keyGap && t > seekT + 1.0f;  // nearer: reading on is quicker
+                if (back || ahead1s) { Seek(t); Read(); continue; }
+                if (eos) {  // no frame that late (the length in the header is longer than the video): its last one
+                    if (run.empty() && pos >= 0 && pos < t) { t = pos; Seek(t); Read(); }
+                    else if (run.empty() && pos < 0 && landed > 0) { Seek(std::max(0.0f, landed - 1.0f)); seekT = t; Read(); }
+                    else idle = true;
+                    continue;
                 }
-                s->Release();
-                curT = st; curEnd = en;
-                if (hit) break;
-                {   // a newer wish meanwhile (scrubbing back): go again from the top
-                    std::lock_guard<std::mutex> l(m_);
-                    if (wantNew_ && want_ < t) break;
-                }
+                Read();
+            } catch (const std::bad_alloc&) {  // the game is short of memory: a shorter run
+                run.clear(); sought = false; seekT = -1;
+                keep = std::max<size_t>(2, keep / 2);
+                printf("[Uma] studio video: low on memory, keeping %zu frames\n", keep);
+                idle = keep <= 2;
             }
         }
     }

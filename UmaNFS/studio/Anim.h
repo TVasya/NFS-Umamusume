@@ -70,10 +70,15 @@ struct AnimTrack {
 };
 
 // a timeline marker (Blender's M); cam >= 0 = a camera switch: from here on, look through that render camera
+// uma >= 0 = an Uma switch (session 41, the beat-swap shot): from here on, that added scene Uma (her id; in scene
+// files her place in the file) wears outfit
+// (an outfit folder, as scene files name it); before her first switch marker she wears her own (home) outfit
 struct Marker {
     float t = 0;
     std::string name;
     int cam = -1;
+    int uma = -1;
+    std::string outfit;
 };
 
 struct Timeline {
@@ -91,6 +96,8 @@ struct Timeline {
     int Frame(float t) const { return int(t * fps + (t >= 0 ? 0.5f : -0.5f)); }
     // the camera the markers ask for at t (-1 none)
     int CameraAt(float t) const;
+    // the outfit folder the switch markers ask scene Uma `uma` to wear at t (null: none, her own)
+    const std::string* UmaOutfitAt(int uma, float t) const;
 };
 
 // Undo for the timeline (markers, every Uma's keys): the same whole-state snapshots as Undo (Undo.h); the caller
@@ -127,6 +134,9 @@ void UnpackLight(const std::vector<float>& v, StudioLight& l);
 int ObjSet(std::vector<ObjKey>& keys, float t, const std::vector<float>& v, float fps, int interp = -1);
 int ObjFind(const std::vector<ObjKey>& keys, float t, float fps);
 bool ObjEvaluate(const std::vector<ObjKey>& keys, float t, std::vector<float>& out);
+// one value through its keys at time `at` (t ascending, n keys): Blender's default F-curve (Auto Clamped handles,
+// Continuous Acceleration)
+float KeyCurve(const float* t, const float* v, int n, float at);
 bool SameValues(const std::vector<float>& a, const std::vector<float>& b, float eps = 1e-4f);
 
 // a and b mixed (0 = a, 1 = b): numbers lerp, turns slerp, switches / names come from a
