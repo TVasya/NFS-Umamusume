@@ -35,6 +35,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import wine_fix  # noqa: F401  before anything that imports numpy
+
 PY = Path(__file__).resolve().parent
 CONFIG_URL = "https://raw.githubusercontent.com/katboi01/UmaViewer/master/Assets/Scripts/Config.cs"
 STEPS = ("outfits", "generic", "idles", "face", "voice", "umamat", "training", "icon", "slot")

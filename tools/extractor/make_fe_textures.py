@@ -11,13 +11,9 @@ paths.use_codecs()
 import nfsu2_tpkwrite as tw
 import nfsu2_texcodec as codec
 
-TEMPLATE = "GLOBAL/GLOBALB.LZC"  # uncompressed chunk file despite the name; first plain TPK used
-
 
 def main(game, out, ddss, base=None, drop=()):
-    buf = (Path(game) / TEMPLATE).read_bytes()
-    packs = tw.read_packs(buf)
-    pack = next(p for p in packs if p.textures and all(t.blob is None for t in p.textures))
+    pack = paths.template_pack(game)
     template = pack.textures[0]
     textures = []
     for d in ddss:

@@ -6,6 +6,7 @@ compared with what ships / sits in the repo (config/slots.json, package\\Scripts
 --names  also the JP path: names from the downloaded English text_data (hachimi-tl-en), compared with Global's.
 Exit 1 when anything differs."""
 import json
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -103,6 +104,20 @@ def main(args):
             n_o += len(folders)
             n_same += sum(1 for a, b in zip(e["outfits"], s["outfits"]) if a["name"] == b["name"])
         print(f"JP path, outfit names: {n_same} of {n_o} as Global")
+
+    # stock UG2's GlobalB.lzc is JDLZ-compressed, the developer's copies are unpacked (first Wine report, 2027-01-01)
+    stock = paths.UG2 / "GLOBAL" / "GLOBALB.LZC.bacc"
+    if stock.exists():
+        game = tmp / "stock_ug2"
+        (game / "GLOBAL").mkdir(parents=True)
+        shutil.copyfile(stock, game / "GLOBAL" / "GLOBALB.LZC")
+        try:
+            ok = bool(paths.template_pack(game).textures)
+        except Exception as e:  # noqa: BLE001
+            ok = print(e)
+        check(ok, "texture template from a stock (compressed) GlobalB.lzc")
+    else:
+        print(f"not checked: compressed GlobalB.lzc (no {stock})")
 
     print("OK" if not bad else f"{len(bad)} differences")
     return 1 if bad else 0

@@ -48,3 +48,21 @@ def use_codecs():
     """Put NFSUG2ModdingTools' modules (nfsu2_texcodec, nfsu2_tpkwrite, ...) on the import path."""
     if str(CODECS) not in sys.path:
         sys.path.insert(0, str(CODECS))
+
+
+def template_pack(game):
+    """The first plain TPK of UG2's GLOBAL\\GLOBALB.LZC: its texture entry is the layout our packs copy. Stock UG2 ships
+    the file JDLZ-compressed; modded copies often have it unpacked (the .LZC name stays). Both are read."""
+    use_codecs()
+    import nfsu2_jdlz as jdlz
+    import nfsu2_tpkwrite as tw
+    src = Path(game) / "GLOBAL" / "GLOBALB.LZC"
+    if not src.is_file():
+        raise RuntimeError(f"UG2 file missing: {src}")
+    buf = src.read_bytes()
+    if jdlz.is_jdlz(buf):
+        buf = jdlz.decompress(buf)
+    for p in tw.read_packs(buf):
+        if p.textures and all(t.blob is None for t in p.textures):
+            return p
+    raise RuntimeError(f"no plain texture pack in UG2's {src} (damaged or unusual file)")

@@ -1,4 +1,5 @@
 #include "VideoClip.h"
+#include "MediaFoundation.h"
 #include <windows.h>
 #include <d3d9.h>
 #include <mfapi.h>
@@ -84,7 +85,7 @@ void VideoClip::Run() {
         if (!stride) stride = LONG(bufW * 4);
     };
     std::string err;
-    const bool mf = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+    const bool mf = SUCCEEDED(StartMediaFoundation());
     if (!mf) err = "Media Foundation unavailable";
     else {
         MFCreateAttributes(&attr, 2);

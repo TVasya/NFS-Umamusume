@@ -33,7 +33,7 @@ $scripts = @('bake_zekken.py', 'catalog.py', 'dbm.py', 'dbm_keys.py', 'dump_set.
     'export_cloth.py', 'export_face.py', 'extract.py', 'geom_layout.py', 'install.py', 'make_all_outfits.py',
     'make_fe_textures.py', 'make_generic_outfits.py', 'make_idles.py', 'make_logos.py', 'make_outfit.py',
     'make_slot_geometry.py', 'make_slot_textures.py', 'make_training.py', 'make_umamat.py', 'make_voice.py',
-    'pack_uma.py', 'paths.py', 'shared.py', 'slots_json.py', 'step_cache.py', 'steps.py', 'uma_meta.py')
+    'pack_uma.py', 'paths.py', 'shared.py', 'slots_json.py', 'step_cache.py', 'steps.py', 'uma_meta.py', 'wine_fix.py')
 # NFSUG2ModdingTools modules the run imports (paths.py UMA_CODECS)
 $codecMods = @('nfsu2_cv.py', 'nfsu2_geom.py', 'nfsu2_huff.py', 'nfsu2_jdlz.py', 'nfsu2_texcodec.py', 'nfsu2_tpkwrite.py',
     'nfsu2_writer.py')

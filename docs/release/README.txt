@@ -118,7 +118,10 @@ Extractor cannot write its folder     - move the Extractor folder out of Program
 Low FPS with many Umas around         - lower [AI] DrawUmas in NFSUma.ini
 "d3dx9_43.dll is missing"             - install the DirectX End-User Runtime:
                                         https://www.microsoft.com/en-us/download/details.aspx?id=8109
-Mod does not load at all (Windows N)  - install the Media Feature Pack for your Windows version
+Uma Studio: no MP4, video or music    - Windows N: install the Media Feature Pack for your Windows version.
+                                        Wine: may not be available, render PNG frames instead
+Your Uma is invisible                 - update the mod to 1.0.2 or later (1.0.1 needed Special Week extracted)
+Umas are flat brown (Linux / Wine)    - update the mod to 1.0.2 or later
 Reporting a bug: send the newest folder from Scripts\NFSUmaLogs (NFSUma.log, and NFSUma_crash.dmp after a crash)
 and what you were doing when it happened.
 

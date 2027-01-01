@@ -1,4 +1,5 @@
 #include "Recorder.h"
+#include "../audio/MediaFoundation.h"
 #include <windows.h>
 #include <d3dx9.h>
 #include <mfapi.h>
@@ -42,10 +43,10 @@ bool Recorder::Start(IDirect3DDevice9* dev, const std::string& dir, const std::s
     if (d.Format != D3DFMT_X8R8G8B8 && d.Format != D3DFMT_A8R8G8B8 && mp4) { error_ = "back buffer not 32-bit: MP4 off"; mp4 = false; }
     if (mp4) {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the game thread may have COM already (any mode is fine)
-        HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+        HRESULT hr = audio::StartMediaFoundation();
         mfStarted_ = SUCCEEDED(hr);
         IMFAttributes* at = nullptr;
-        MFCreateAttributes(&at, 1);
+        if (mfStarted_) MFCreateAttributes(&at, 1);
         if (at) at->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
         if (SUCCEEDED(hr)) hr = MFCreateSinkWriterFromURL(Wide(dir + "\\" + name + ".mp4").c_str(), nullptr, at, &writer_);
         if (at) at->Release();

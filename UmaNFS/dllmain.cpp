@@ -4505,6 +4505,20 @@ void Init(HMODULE self) {
         slots.push_back(s);
     }
     printf("[Uma] slots.json: %d Uma slots, %d outfits\n", int(slots.size()), int(g_outfitFolders.size()));
+    // The default model ([Character] Folder) is one particular Uma, Special Week. A player who extracted others only had
+    // no default, and nothing at all was drawn for the player's Uma (player report 2027-01-01): the first installed
+    // outfit takes its place.
+    auto installed = [](const std::string& folder, const std::string& model) {
+        return GetFileAttributesA((g_dir + folder + "\\" + model).c_str()) != INVALID_FILE_ATTRIBUTES;
+    };
+    if (!installed(g_cfg.chara, g_cfg.model))
+        for (const std::string& f : g_outfitFolders) {
+            const std::string model = f.substr(f.find_last_of('\\') + 1) + ".umamdl";
+            if (f.empty() || !installed(f, model)) continue;
+            printf("[Uma] default model %s is not installed: using %s\n", g_cfg.chara.c_str(), f.c_str());
+            g_cfg.chara = f; g_cfg.model = model;
+            break;
+        }
     game::Current->InstallCarSlots(slots.data(), int(slots.size()));
     // [Studio] SpareCars: traffic cars made at every session, traffic off too - the studio's added cars borrow them
     game::Current->SetSpareTrafficCars(IniInt(g_asiBase + ".ini", "Studio", "SpareCars", 4));

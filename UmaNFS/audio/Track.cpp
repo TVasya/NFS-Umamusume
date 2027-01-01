@@ -1,5 +1,6 @@
 #include "Track.h"
 #include "Device.h"
+#include "MediaFoundation.h"
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -52,7 +53,7 @@ void Track::Decode(std::string path, unsigned gen) {
     std::string err;
     std::vector<char> pcm;
     UINT32 rate = 0, ch = 0;
-    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) err = "Media Foundation unavailable";
+    if (FAILED(StartMediaFoundation())) err = "Media Foundation unavailable";
     else {
         IMFSourceReader* reader = nullptr;
         IMFMediaType* want = nullptr;

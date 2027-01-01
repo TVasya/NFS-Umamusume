@@ -26,7 +26,6 @@ import uma_meta as U  # noqa: E402
 PY = Path(__file__).resolve().parent
 CFG = paths.CONFIG_CS
 GAME = str(paths.UG2)
-TEMPLATE = "GLOBAL/GLOBALB.LZC"  # uncompressed chunk file: its first plain TPK lends the texture entry layout
 SIZE = 256
 
 
@@ -47,8 +46,7 @@ def icon(chara):
 
 def main(chara, slot, out, game):
     im = icon(chara)
-    buf = (Path(game) / TEMPLATE).read_bytes()
-    pack = next(p for p in tw.read_packs(buf) if p.textures and all(t.blob is None for t in p.textures))
+    pack = paths.template_pack(game)
     tmpl = pack.textures[0]
     px = codec.encode(np.asarray(im), codec.DXT1, mips=True)
     t = tw.Texture(tmpl.header, tmpl.record, tmpl.data, tmpl.palette)
