@@ -48,6 +48,8 @@ foreach ($f in $files) {
     $plan[$f] = Join-Path $root $f
 }
 foreach ($k in $extra.Keys) { $plan[$k] = Join-Path $root $extra[$k] }
+# the README's screenshots
+foreach ($i in Get-ChildItem "$root\tools\release\public\images\*.jpg") { $plan["docs/images/$($i.Name)"] = $i.FullName }
 foreach ($m in $codecMods) {
     $src = Join-Path $Codecs "$m.py"
     if (-not (Test-Path -LiteralPath $src)) { throw "codec $m.py not found in $Codecs" }

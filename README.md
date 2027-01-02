@@ -1,14 +1,102 @@
 # NFS Umamusume
 
-Horse girls from Umamusume Pretty Derby in Need for Speed Underground 2. They are added as cars, with working
-animations, outfits as customization, training instead of the performance shop, Uma opponents, voice lines, an Uma
-HUD, and Uma Studio, a photo and animation mode.
+Horse girls from Umamusume Pretty Derby in Need for Speed Underground 2. You pick them like cars, and they run,
+train, talk and race like Umas.
 
-**Download:** the zip under [Releases](../../releases). Installing, playing and the requirements are in its
-`README.txt`, and the studio is explained in `Studio Guide.txt`.
+**[Download the latest version](../../releases/latest)** | [Features](#features) | [Requirements](#requirements) |
+[Installation](#installation) | [Uma Studio guide](docs/release/Studio%20Guide.txt)
 
-No files from Umamusume Pretty Derby are in this repository or in the release. The included extractor makes them on
-your PC from your own copy of the game.
+![Uma Studio: posing Gold Ship on the timeline](docs/images/studio_posing.jpg)
+
+## About the mod
+
+- Includes every Uma from your version of the game (84 in global), with their outfits. They are extracted from your own
+  copy, so after a game update you can add the new ones too.
+- Umas use their own movement instead of car handling, from walk to full sprint. Hair, ears, tail and skirt react to
+  wind and speed.
+- Training, stats, HUD, menus and logos follow Underground 2's own style.
+- Uma Studio lets you pose and animate Umas and cars inside the game, and take pictures or videos of them.
+- Umas are added next to the cars, no car is replaced.
+
+## Features
+
+### Umas as cars
+
+| Car select with voice lines and subtitles | Outfits in the Body Shop |
+| --- | --- |
+| ![Agnes Tachyon in the car select](docs/images/car_select.jpg) | ![Choosing an outfit in the Body Shop](docs/images/outfits.jpg) |
+
+- 80+ Umas (the exact count depends on your game region), with outfits as customization (Visuals > Outfit)
+- Real Uma behavior: gait from walk to full sprint, idles, footsteps, last spurt
+- Voice lines with lip sync and subtitles at race start, finish, wall hits, outfit changes, in menus and on new messages
+- Uma stat bars and ranks on the car select screens
+- Lore friendly logos, icons and UI that fit the game's original design
+
+### Training and racing
+
+![Training in the Performance Shop](docs/images/training.jpg)
+
+- Training instead of the Performance shop: Speed, Stamina, Power, Guts and Wit, with every Uma's own growth bonuses
+- Uma opponents with their own running and spurt tactics. Race Umas, cars or a mix of both
+- Uma HUD: the tachometer shows her stride rate, the NOS gauge her last spurt HP
+- Drag races as an Uma, with lane changes and her own drag HUD
+
+### Two looks
+
+![Umamusume shaders next to the game's own shaders](docs/images/shaders.jpg)
+
+Umamusume's toon look, tinted by the lights around her, or the game's own lighting. F4 switches between them.
+
+### Uma Studio
+
+![A car and its controls in Uma Studio](docs/images/studio_car.jpg)
+
+Press F3 in free roam or in the menus. The panels follow CharaStudio; the keys, gizmo, camera and timeline follow
+Blender.
+
+- Pose with FK and IK, hand poses, face expressions and where she looks, or play the Uma game's own animations
+- Several Umas and up to 11 cars in one scene, including your own customized ones, with steering, wheels and body
+  movement
+- Timeline with keyframes for Umas, cars, cameras and lights, Blender-like curves, auto-key and an audio track
+- Render cameras, key and rim lights, and a video overlay for matching the shots of an existing video
+- Saves screenshots, PNG frames and MP4 video. Scenes, poses and animations can be saved and used again
+
+### The extractor
+
+![NFS Umamusume Extractor](docs/images/extractor.jpg)
+
+Choose the two game folders, tick the Umas you want and press one button. It builds several at once, continues where it
+stopped and later only makes what is new.
+
+## Requirements
+
+1. [Umamusume Pretty Derby](https://store.steampowered.com/app/3224770/Umamusume_Pretty_Derby/) with all its data
+   downloaded (title screen menu > Download all data). It is only needed for extracting.
+2. Need for Speed Underground 2 with an ASI loader (comes with the widescreen fix)
+3. [4GB patch](https://ntcore.com/4gb-patch/)
+4. [NFSU2 Unlimiter](https://github.com/nlgxzef/NFSU2Unlimiter/releases), the **latest pre-release** (v3 and older do
+   not work), with `ExtendFeCarLimits = 1`
+5. For all Umas, about 16 GB for the extracted data and 6 GB in the UG2 folder. Less if you pick fewer.
+
+The Japanese version of Umamusume should work but was not tested. On Linux, the extractor and free roam were briefly
+tested with Wine 10.0; MP4 render and the video overlay may not work there.
+
+## Installation
+
+1. Copy the `Scripts` folder from `Mod Files` into your UG2 folder.
+2. Unpack the `Extractor` folder somewhere outside Program Files and run `UmaExtractor.exe`.
+3. Set both game folders, pick the Umas and press Extract and install. One Uma takes a few minutes, all 84 about an hour.
+4. Start the game and create a new savegame. The Umas are in the car select.
+
+Updating, settings, controls and troubleshooting are in [README.txt](docs/release/README.txt), which is also in the zip.
+
+**Something does not work?** [Open an issue](../../issues) with the newest folder from `Scripts\NFSUmaLogs`, or the text
+of the extractor's log if it is about extracting.
+
+## No game files included
+
+No files from Umamusume Pretty Derby are in this repository or in the release, apart from what is visible in the
+screenshots. The extractor makes them on your PC from your own copy of the game.
 
 ## What is in this repository
 
