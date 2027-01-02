@@ -14,7 +14,9 @@ train, talk and race like Umas.
   copy, so after a game update you can add the new ones too.
 - Umas use their own movement instead of car handling, from walk to full sprint. Hair, ears, tail and skirt react to
   wind and speed.
-- Training, stats, HUD, menus and logos follow Underground 2's own style.
+- Umas train Speed, Stamina, Power, Guts and Wit instead of buying performance upgrades, each with her own growth
+  bonuses.
+- HUD, stat bars, menus and logos follow Underground 2's own style.
 - Uma Studio lets you pose and animate Umas and cars inside the game, and take pictures or videos of them.
 - Umas are added next to the cars, no car is replaced.
 
