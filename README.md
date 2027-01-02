@@ -16,7 +16,7 @@ train, talk and race like Umas.
   wind and speed.
 - Umas train Speed, Stamina, Power, Guts and Wit instead of buying performance upgrades, each with her own growth
   bonuses.
-- HUD, stat bars, menus and logos follow Underground 2's own style.
+- HUD, stat bars, menus and logos follow Underground 2's own style, as if they had always been part of the game.
 - Uma Studio lets you pose and animate Umas and cars inside the game, and take pictures or videos of them.
 - Umas are added next to the cars, no car is replaced.
 
@@ -47,7 +47,8 @@ train, talk and race like Umas.
 
 ![Umamusume shaders next to the game's own shaders](docs/images/shaders.jpg)
 
-Umamusume's toon look, tinted by the lights around her, or the game's own lighting. F4 switches between them.
+Umamusume's toon look, tinted by the lights around her, or the game's own lighting, the one Underground 2 uses for its
+cutscene characters, so she looks as if she had always been one of them. F4 switches between them.
 
 ### Uma Studio
 
